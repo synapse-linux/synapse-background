@@ -6,3 +6,4 @@
 - Preserve crop semantics and exact fractional-output buffer sizing.
 - Add locale-neutral v1 JSON diagnostics and Italian/English text.
 - Add deterministic geometry, decoder and CLI tests.
+- Add a bounded optional output-name selector for isolated per-output qualification.

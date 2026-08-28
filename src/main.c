@@ -35,6 +35,7 @@
 #define SB_MIN_SCALE 60U
 #define SB_MAX_SCALE 960U
 #define SB_ERROR_SIZE 256U
+#define SB_OUTPUT_NAME_SIZE 64U
 
 typedef struct sb_app sb_app;
 typedef struct sb_output sb_output;
@@ -53,6 +54,7 @@ typedef struct sb_buffer {
 struct sb_output {
     sb_app *app;
     uint32_t global_name;
+    char name[SB_OUTPUT_NAME_SIZE];
     struct wl_output *proxy;
     struct wl_surface *surface;
     struct zwlr_layer_surface_v1 *layer_surface;
@@ -79,6 +81,7 @@ struct sb_app {
     sb_output outputs[SB_MAX_OUTPUTS];
     size_t output_count;
     const char *wallpaper;
+    const char *output_filter;
     char canonical_wallpaper[SYNAPSE_PATH_MAX];
     uint32_t background_xrgb;
     bool json;
@@ -90,13 +93,15 @@ struct sb_app {
 static void usage(FILE *stream, bool italian) {
     if (italian) {
         fputs("Uso:\n"
-              "  synapse-background --wallpaper FILE [--background #RRGGBB] [--format text|json]\n"
+              "  synapse-background --wallpaper FILE [--output NAME] [--background #RRGGBB] "
+              "[--format text|json]\n"
               "  synapse-background --check FILE [--width N --height N] [--format text|json]\n"
               "  synapse-background --version\n",
               stream);
     } else {
         fputs("Usage:\n"
-              "  synapse-background --wallpaper FILE [--background #RRGGBB] [--format text|json]\n"
+              "  synapse-background --wallpaper FILE [--output NAME] [--background #RRGGBB] "
+              "[--format text|json]\n"
               "  synapse-background --check FILE [--width N --height N] [--format text|json]\n"
               "  synapse-background --version\n",
               stream);
@@ -110,6 +115,25 @@ static bool locale_is_italian(void) {
     if (!locale || !*locale)
         locale = getenv("LANG");
     return locale && (strncmp(locale, "it_", 3) == 0 || strcmp(locale, "it") == 0);
+}
+
+static bool valid_output_name(const char *value) {
+    size_t length;
+
+    if (!value)
+        return false;
+    length = strlen(value);
+    if (length == 0U || length >= SB_OUTPUT_NAME_SIZE)
+        return false;
+    for (size_t index = 0; index < length; ++index) {
+        unsigned char character = (unsigned char)value[index];
+        if ((character >= 'a' && character <= 'z') || (character >= 'A' && character <= 'Z') ||
+            (character >= '0' && character <= '9') || character == '-' || character == '_' ||
+            character == '.' || character == ':')
+            continue;
+        return false;
+    }
+    return true;
 }
 
 static int parse_positive(const char *value, int *result) {
@@ -529,10 +553,24 @@ static void output_scale(void *data, struct wl_output *output, int32_t factor) {
     (void)factor;
 }
 
+static int output_setup(sb_output *output);
+
+static bool output_selected(const sb_output *output) {
+    return !output->app->output_filter || strcmp(output->name, output->app->output_filter) == 0;
+}
+
 static void output_name(void *data, struct wl_output *output, const char *name) {
-    (void)data;
+    sb_output *state = data;
     (void)output;
-    (void)name;
+
+    if (!valid_output_name(name)) {
+        state->app->failed = true;
+        return;
+    }
+    memcpy(state->name, name, strlen(name) + 1U);
+    if (state->app->registry_ready && output_selected(state) && !state->layer_surface &&
+        output_setup(state) != 0)
+        state->app->failed = true;
 }
 
 static void output_description(void *data, struct wl_output *output, const char *description) {
@@ -574,6 +612,14 @@ static size_t active_output_count(const sb_app *app) {
     size_t count = 0;
     for (size_t index = 0; index < SB_MAX_OUTPUTS; ++index)
         if (app->outputs[index].active)
+            ++count;
+    return count;
+}
+
+static size_t selected_output_count(const sb_app *app) {
+    size_t count = 0;
+    for (size_t index = 0; index < SB_MAX_OUTPUTS; ++index)
+        if (app->outputs[index].active && output_selected(&app->outputs[index]))
             ++count;
     return count;
 }
@@ -642,7 +688,7 @@ static void registry_global(void *data, struct wl_registry *registry, uint32_t n
             wl_registry_bind(registry, name, &wl_output_interface, version < 4U ? version : 4U);
         wl_output_add_listener(output->proxy, &output_listener, output);
         ++app->output_count;
-        if (app->registry_ready && output_setup(output) != 0)
+        if (app->registry_ready && !app->output_filter && output_setup(output) != 0)
             app->failed = true;
     }
 }
@@ -773,7 +819,7 @@ static int run_background(sb_app *app) {
     wl_registry_add_listener(app->registry, &registry_listener, app);
     if (wl_display_roundtrip(app->display) < 0 || !app->compositor || !app->shm ||
         !app->layer_shell || !app->fractional_manager || !app->viewporter ||
-        active_output_count(app) == 0U) {
+        active_output_count(app) == 0U || selected_output_count(app) == 0U) {
         fprintf(stderr, "%s\n",
                 app->italian ? "Protocolli Wayland richiesti non disponibili"
                              : "Required Wayland protocols are unavailable");
@@ -781,7 +827,7 @@ static int run_background(sb_app *app) {
         return 1;
     }
     for (size_t index = 0; index < SB_MAX_OUTPUTS; ++index) {
-        if (!app->outputs[index].active)
+        if (!app->outputs[index].active || !output_selected(&app->outputs[index]))
             continue;
         if (output_setup(&app->outputs[index]) != 0) {
             perror("synapse-background: output setup");
@@ -820,8 +866,9 @@ int main(int argc, char **argv) {
             return 0;
         }
         if ((strcmp(argv[index], "--wallpaper") == 0 || strcmp(argv[index], "--check") == 0 ||
-             strcmp(argv[index], "--background") == 0 || strcmp(argv[index], "--format") == 0 ||
-             strcmp(argv[index], "--width") == 0 || strcmp(argv[index], "--height") == 0) &&
+             strcmp(argv[index], "--output") == 0 || strcmp(argv[index], "--background") == 0 ||
+             strcmp(argv[index], "--format") == 0 || strcmp(argv[index], "--width") == 0 ||
+             strcmp(argv[index], "--height") == 0) &&
             index + 1 >= argc) {
             usage(stderr, app.italian);
             return 2;
@@ -838,6 +885,13 @@ int main(int argc, char **argv) {
                 return 2;
             }
             check_path = argv[++index];
+        } else if (strcmp(argv[index], "--output") == 0) {
+            const char *output_name_value = argv[++index];
+            if (app.output_filter || !valid_output_name(output_name_value)) {
+                usage(stderr, app.italian);
+                return 2;
+            }
+            app.output_filter = output_name_value;
         } else if (strcmp(argv[index], "--background") == 0) {
             if (sb_parse_color(argv[++index], &app.background_xrgb) != 0) {
                 fputs(app.italian ? "Colore non valido\n" : "Invalid color\n", stderr);
@@ -867,7 +921,7 @@ int main(int argc, char **argv) {
         }
     }
 
-    if (check_path && app.wallpaper) {
+    if (check_path && (app.wallpaper || app.output_filter)) {
         usage(stderr, app.italian);
         return 2;
     }

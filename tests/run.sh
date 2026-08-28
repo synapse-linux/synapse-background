@@ -50,6 +50,18 @@ if "$binary" --wallpaper "$tmp/wide.ppm" --check "$tmp/wide.ppm" >/dev/null 2>&1
     echo 'conflicting modes unexpectedly accepted' >&2
     exit 1
 fi
+if "$binary" --wallpaper "$tmp/wide.ppm" --output 'unsafe output' >/dev/null 2>&1; then
+    echo 'invalid output name unexpectedly accepted' >&2
+    exit 1
+fi
+if "$binary" --wallpaper "$tmp/wide.ppm" --output HEADLESS-1 --output eDP-1 >/dev/null 2>&1; then
+    echo 'duplicate output filter unexpectedly accepted' >&2
+    exit 1
+fi
+if "$binary" --check "$tmp/wide.ppm" --output HEADLESS-1 >/dev/null 2>&1; then
+    echo 'output filter unexpectedly accepted in check mode' >&2
+    exit 1
+fi
 
 set +e
 WAYLAND_DISPLAY=synapse-does-not-exist XDG_RUNTIME_DIR="$tmp" \

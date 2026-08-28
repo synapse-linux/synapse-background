@@ -14,6 +14,7 @@ session.
 ```console
 synapse-background --check wallpaper.webp --width 2304 --height 1440 --format json
 synapse-background --wallpaper wallpaper.webp --background '#10151f' --format json
+synapse-background --wallpaper wallpaper.webp --output eDP-1 --format json
 ```
 
 The provider requires `zwlr_layer_shell_v1`, `wp_viewporter` and
@@ -24,12 +25,13 @@ color.
 
 Limits include 16 outputs, 16,384 pixels per dimension, 32 megapixels per image
 or output, 64 MiB compressed input and three outstanding resize buffers per
-output. Paths are canonicalized and must resolve to regular files. No shell is
-used.
+output. The optional output selector accepts one bounded Wayland output name;
+when omitted, all outputs are owned. Paths are canonicalized and must resolve to
+regular files. No shell is used.
 
 ## Status
 
 Only isolated builds and nested-compositor measurements are authorized.
-Production integration still requires theme-state lifecycle, hotplug tests,
-visual screenshot comparison, package reproducibility and a guarded physical
-Quickshell-only transition.
+Production integration still requires theme-state lifecycle, longer reconnect
+and multi-output qualification, visual screenshot comparison, package
+reproducibility and a guarded physical Quickshell-only transition.
