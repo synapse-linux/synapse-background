@@ -18,7 +18,8 @@ synapse-background --wallpaper wallpaper.webp --output eDP-1 --format json
 ```
 
 The provider requires `zwlr_layer_shell_v1`, `wp_viewporter` and
-`wp_fractional_scale_manager_v1`. The configured logical surface is backed by a
+`wp_fractional_scale_manager_v1`; selecting an output by name additionally uses
+`zxdg_output_manager_v1`. The configured logical surface is backed by a
 buffer sized to the compositor’s fractional scale. Images retain centered
 `PreserveAspectCrop` semantics and alpha is flattened over the bounded fallback
 color.

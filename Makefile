@@ -22,7 +22,7 @@ TEST_ENV := LD_LIBRARY_PATH=$(CORE_ROOT)$(PREFIX)/lib
 endif
 RUNTIME_CFLAGS := $(shell $(PKG_CONFIG) --cflags wayland-client gdk-pixbuf-2.0)
 RUNTIME_LIBS := $(shell $(PKG_CONFIG) --libs wayland-client gdk-pixbuf-2.0)
-PROTOCOLS := xdg-shell wlr-layer-shell-unstable-v1 fractional-scale-v1 viewporter
+PROTOCOLS := xdg-shell xdg-output-unstable-v1 wlr-layer-shell-unstable-v1 fractional-scale-v1 viewporter
 PROTOCOL_HEADERS := $(addprefix $(PROTOCOL_DIR)/,$(addsuffix -client-protocol.h,$(PROTOCOLS)))
 PROTOCOL_SOURCES := $(addprefix $(PROTOCOL_DIR)/,$(addsuffix -protocol.c,$(PROTOCOLS)))
 BINARY := $(BUILD_DIR)/synapse-background

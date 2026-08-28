@@ -5,6 +5,7 @@
 #include "fractional-scale-v1-client-protocol.h"
 #include "viewporter-client-protocol.h"
 #include "wlr-layer-shell-unstable-v1-client-protocol.h"
+#include "xdg-output-unstable-v1-client-protocol.h"
 
 #include <errno.h>
 #include <fcntl.h>
@@ -56,6 +57,7 @@ struct sb_output {
     uint32_t global_name;
     char name[SB_OUTPUT_NAME_SIZE];
     struct wl_output *proxy;
+    struct zxdg_output_v1 *xdg_output;
     struct wl_surface *surface;
     struct zwlr_layer_surface_v1 *layer_surface;
     struct wp_fractional_scale_v1 *fractional_scale;
@@ -78,6 +80,7 @@ struct sb_app {
     struct zwlr_layer_shell_v1 *layer_shell;
     struct wp_fractional_scale_manager_v1 *fractional_manager;
     struct wp_viewporter *viewporter;
+    struct zxdg_output_manager_v1 *xdg_output_manager;
     sb_output outputs[SB_MAX_OUTPUTS];
     size_t output_count;
     const char *wallpaper;
@@ -559,10 +562,7 @@ static bool output_selected(const sb_output *output) {
     return !output->app->output_filter || strcmp(output->name, output->app->output_filter) == 0;
 }
 
-static void output_name(void *data, struct wl_output *output, const char *name) {
-    sb_output *state = data;
-    (void)output;
-
+static void output_set_name(sb_output *state, const char *name) {
     if (!valid_output_name(name)) {
         state->app->failed = true;
         return;
@@ -571,6 +571,11 @@ static void output_name(void *data, struct wl_output *output, const char *name) 
     if (state->app->registry_ready && output_selected(state) && !state->layer_surface &&
         output_setup(state) != 0)
         state->app->failed = true;
+}
+
+static void output_name(void *data, struct wl_output *output, const char *name) {
+    (void)output;
+    output_set_name(data, name);
 }
 
 static void output_description(void *data, struct wl_output *output, const char *description) {
@@ -588,6 +593,61 @@ static const struct wl_output_listener output_listener = {
     .description = output_description,
 };
 
+static void xdg_output_logical_position(void *data, struct zxdg_output_v1 *xdg_output, int32_t x,
+                                        int32_t y) {
+    (void)data;
+    (void)xdg_output;
+    (void)x;
+    (void)y;
+}
+
+static void xdg_output_logical_size(void *data, struct zxdg_output_v1 *xdg_output, int32_t width,
+                                    int32_t height) {
+    (void)data;
+    (void)xdg_output;
+    (void)width;
+    (void)height;
+}
+
+static void xdg_output_done(void *data, struct zxdg_output_v1 *xdg_output) {
+    (void)data;
+    (void)xdg_output;
+}
+
+static void xdg_output_name(void *data, struct zxdg_output_v1 *xdg_output, const char *name) {
+    (void)xdg_output;
+    output_set_name(data, name);
+}
+
+static void xdg_output_description(void *data, struct zxdg_output_v1 *xdg_output,
+                                   const char *description) {
+    (void)data;
+    (void)xdg_output;
+    (void)description;
+}
+
+static const struct zxdg_output_v1_listener xdg_output_listener = {
+    .logical_position = xdg_output_logical_position,
+    .logical_size = xdg_output_logical_size,
+    .done = xdg_output_done,
+    .name = xdg_output_name,
+    .description = xdg_output_description,
+};
+
+static int output_attach_name_listener(sb_output *output) {
+    if (output->xdg_output)
+        return 0;
+    if (!output->app->xdg_output_manager) {
+        errno = ENOTSUP;
+        return -1;
+    }
+    output->xdg_output =
+        zxdg_output_manager_v1_get_xdg_output(output->app->xdg_output_manager, output->proxy);
+    if (!output->xdg_output)
+        return -1;
+    return zxdg_output_v1_add_listener(output->xdg_output, &xdg_output_listener, output);
+}
+
 static void output_destroy(sb_output *output) {
     sb_buffer *buffer = output->buffers;
     while (buffer) {
@@ -597,6 +657,8 @@ static void output_destroy(sb_output *output) {
     }
     if (output->fractional_scale)
         wp_fractional_scale_v1_destroy(output->fractional_scale);
+    if (output->xdg_output)
+        zxdg_output_v1_destroy(output->xdg_output);
     if (output->viewport)
         wp_viewport_destroy(output->viewport);
     if (output->layer_surface)
@@ -671,6 +733,9 @@ static void registry_global(void *data, struct wl_registry *registry, uint32_t n
             wl_registry_bind(registry, name, &wp_fractional_scale_manager_v1_interface, 1);
     } else if (strcmp(interface, wp_viewporter_interface.name) == 0) {
         app->viewporter = wl_registry_bind(registry, name, &wp_viewporter_interface, 1);
+    } else if (strcmp(interface, zxdg_output_manager_v1_interface.name) == 0) {
+        app->xdg_output_manager = wl_registry_bind(
+            registry, name, &zxdg_output_manager_v1_interface, version < 3U ? version : 3U);
     } else if (strcmp(interface, wl_output_interface.name) == 0 &&
                active_output_count(app) < SB_MAX_OUTPUTS) {
         sb_output *output = NULL;
@@ -688,8 +753,13 @@ static void registry_global(void *data, struct wl_registry *registry, uint32_t n
             wl_registry_bind(registry, name, &wl_output_interface, version < 4U ? version : 4U);
         wl_output_add_listener(output->proxy, &output_listener, output);
         ++app->output_count;
-        if (app->registry_ready && !app->output_filter && output_setup(output) != 0)
-            app->failed = true;
+        if (app->registry_ready) {
+            if (app->output_filter) {
+                if (output_attach_name_listener(output) != 0)
+                    app->failed = true;
+            } else if (output_setup(output) != 0)
+                app->failed = true;
+        }
     }
 }
 
@@ -782,6 +852,8 @@ static void app_destroy(sb_app *app) {
     for (size_t index = 0; index < SB_MAX_OUTPUTS; ++index)
         if (app->outputs[index].active)
             output_destroy(&app->outputs[index]);
+    if (app->xdg_output_manager)
+        zxdg_output_manager_v1_destroy(app->xdg_output_manager);
     if (app->viewporter)
         wp_viewporter_destroy(app->viewporter);
     if (app->fractional_manager)
@@ -819,12 +891,34 @@ static int run_background(sb_app *app) {
     wl_registry_add_listener(app->registry, &registry_listener, app);
     if (wl_display_roundtrip(app->display) < 0 || !app->compositor || !app->shm ||
         !app->layer_shell || !app->fractional_manager || !app->viewporter ||
-        active_output_count(app) == 0U || selected_output_count(app) == 0U) {
+        active_output_count(app) == 0U) {
         fprintf(stderr, "%s\n",
                 app->italian ? "Protocolli Wayland richiesti non disponibili"
                              : "Required Wayland protocols are unavailable");
         app_destroy(app);
         return 1;
+    }
+    if (app->output_filter) {
+        if (!app->xdg_output_manager) {
+            fprintf(stderr, "%s\n",
+                    app->italian ? "Selezione uscita Wayland non disponibile"
+                                 : "Wayland output selection is unavailable");
+            app_destroy(app);
+            return 1;
+        }
+        for (size_t index = 0; index < SB_MAX_OUTPUTS; ++index)
+            if (app->outputs[index].active &&
+                output_attach_name_listener(&app->outputs[index]) != 0) {
+                app_destroy(app);
+                return 1;
+            }
+        if (wl_display_roundtrip(app->display) < 0 || selected_output_count(app) == 0U) {
+            fprintf(stderr, "%s: %s\n",
+                    app->italian ? "Uscita Wayland non trovata" : "Wayland output not found",
+                    app->output_filter);
+            app_destroy(app);
+            return 1;
+        }
     }
     for (size_t index = 0; index < SB_MAX_OUTPUTS; ++index) {
         if (!app->outputs[index].active || !output_selected(&app->outputs[index]))
