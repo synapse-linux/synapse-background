@@ -62,6 +62,35 @@ if "$binary" --check "$tmp/wide.ppm" --output HEADLESS-1 >/dev/null 2>&1; then
     echo 'output filter unexpectedly accepted in check mode' >&2
     exit 1
 fi
+if "$binary" --follow-theme --wallpaper "$tmp/wide.ppm" >/dev/null 2>&1; then
+    echo 'conflicting followed and fixed wallpaper unexpectedly accepted' >&2
+    exit 1
+fi
+if "$binary" --follow-theme --background '#10151f' >/dev/null 2>&1; then
+    echo 'explicit background unexpectedly accepted in followed mode' >&2
+    exit 1
+fi
+
+mkdir -p "$tmp/state/synapse/current" "$tmp/home/.config/synapse"
+ln -s "$tmp/wide.ppm" "$tmp/state/synapse/current/background"
+printf 'background=#10151f\n' >"$tmp/home/.config/synapse/theme.conf"
+set +e
+HOME="$tmp/home" XDG_CONFIG_HOME="$tmp/home/.config" XDG_STATE_HOME="$tmp/state" \
+    WAYLAND_DISPLAY=synapse-does-not-exist XDG_RUNTIME_DIR="$tmp" \
+    "$binary" --follow-theme >/dev/null 2>"$tmp/follow-no-wayland.err"
+follow_rc=$?
+set -e
+[[ $follow_rc == 1 ]]
+grep -Eq 'Cannot connect|Impossibile collegarsi' "$tmp/follow-no-wayland.err"
+printf 'background=invalid\n' >"$tmp/home/.config/synapse/theme.conf"
+set +e
+HOME="$tmp/home" XDG_CONFIG_HOME="$tmp/home/.config" XDG_STATE_HOME="$tmp/state" \
+    WAYLAND_DISPLAY=synapse-does-not-exist XDG_RUNTIME_DIR="$tmp" \
+    "$binary" --follow-theme >/dev/null 2>"$tmp/follow-invalid.err"
+invalid_follow_rc=$?
+set -e
+[[ $invalid_follow_rc == 2 ]]
+grep -Eq 'Theme state rejected|Stato tema rifiutato' "$tmp/follow-invalid.err"
 
 set +e
 WAYLAND_DISPLAY=synapse-does-not-exist XDG_RUNTIME_DIR="$tmp" \

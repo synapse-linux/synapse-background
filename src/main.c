@@ -18,6 +18,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <synapse/core.h>
+#include <sys/inotify.h>
 #include <sys/mman.h>
 #include <sys/signalfd.h>
 #include <sys/stat.h>
@@ -37,6 +38,8 @@
 #define SB_MAX_SCALE 960U
 #define SB_ERROR_SIZE 256U
 #define SB_OUTPUT_NAME_SIZE 64U
+#define SB_THEME_FILE_LIMIT (64U * 1024U)
+#define SB_INOTIFY_BUFFER_SIZE (16U * 1024U)
 
 typedef struct sb_app sb_app;
 typedef struct sb_output sb_output;
@@ -86,11 +89,13 @@ struct sb_app {
     const char *wallpaper;
     const char *output_filter;
     char canonical_wallpaper[SYNAPSE_PATH_MAX];
+    char theme_watch_directory[SYNAPSE_PATH_MAX];
     uint32_t background_xrgb;
     bool json;
     bool italian;
     bool failed;
     bool registry_ready;
+    bool follow_theme;
 };
 
 static void usage(FILE *stream, bool italian) {
@@ -98,6 +103,7 @@ static void usage(FILE *stream, bool italian) {
         fputs("Uso:\n"
               "  synapse-background --wallpaper FILE [--output NAME] [--background #RRGGBB] "
               "[--format text|json]\n"
+              "  synapse-background --follow-theme [--output NAME] [--format text|json]\n"
               "  synapse-background --check FILE [--width N --height N] [--format text|json]\n"
               "  synapse-background --version\n",
               stream);
@@ -105,6 +111,7 @@ static void usage(FILE *stream, bool italian) {
         fputs("Usage:\n"
               "  synapse-background --wallpaper FILE [--output NAME] [--background #RRGGBB] "
               "[--format text|json]\n"
+              "  synapse-background --follow-theme [--output NAME] [--format text|json]\n"
               "  synapse-background --check FILE [--width N --height N] [--format text|json]\n"
               "  synapse-background --version\n",
               stream);
@@ -154,6 +161,77 @@ static int parse_positive(const char *value, int *result) {
         return -1;
     }
     *result = (int)parsed;
+    return 0;
+}
+
+static int bounded_path(char *result, size_t size, const char *root, const char *suffix) {
+    int written;
+
+    if (!result || !root || !suffix) {
+        errno = EINVAL;
+        return -1;
+    }
+    written = snprintf(result, size, "%s/%s", root, suffix);
+    if (written < 0 || (size_t)written >= size) {
+        errno = ENAMETOOLONG;
+        return -1;
+    }
+    return 0;
+}
+
+static int read_theme_background_color(const char *path, uint32_t *color) {
+    size_t size = 0;
+    char *data = synapse_read_file(path, SB_THEME_FILE_LIMIT, &size);
+    char *save = NULL;
+    bool found = false;
+
+    if (!data)
+        return -1;
+    if (size >= SB_THEME_FILE_LIMIT) {
+        free(data);
+        errno = EFBIG;
+        return -1;
+    }
+    for (char *line = strtok_r(data, "\n", &save); line; line = strtok_r(NULL, "\n", &save)) {
+        char *text = synapse_trim(line);
+        if (strncmp(text, "background=", 11U) != 0)
+            continue;
+        if (found || sb_parse_color(synapse_trim(text + 11), color) != 0) {
+            free(data);
+            errno = EINVAL;
+            return -1;
+        }
+        found = true;
+    }
+    free(data);
+    if (!found) {
+        errno = EINVAL;
+        return -1;
+    }
+    return 0;
+}
+
+static int resolve_theme_state(sb_app *app, char *wallpaper, size_t wallpaper_size,
+                               uint32_t *background) {
+    char state_home[SYNAPSE_PATH_MAX];
+    char config_home[SYNAPSE_PATH_MAX];
+    char background_link[SYNAPSE_PATH_MAX];
+    char theme_file[SYNAPSE_PATH_MAX];
+    char error[SB_ERROR_SIZE] = "";
+    const char *state = synapse_xdg_state_home(state_home, sizeof(state_home));
+    const char *config = synapse_xdg_config_home(config_home, sizeof(config_home));
+
+    if (!state || !config ||
+        bounded_path(app->theme_watch_directory, sizeof(app->theme_watch_directory), state,
+                     "synapse/current") != 0 ||
+        bounded_path(background_link, sizeof(background_link), app->theme_watch_directory,
+                     "background") != 0 ||
+        bounded_path(theme_file, sizeof(theme_file), config, "synapse/theme.conf") != 0)
+        return -1;
+    if (sb_canonicalize_image(background_link, wallpaper, wallpaper_size, error, sizeof(error)) !=
+            0 ||
+        read_theme_background_color(theme_file, background) != 0)
+        return -1;
     return 0;
 }
 
@@ -408,16 +486,13 @@ static sb_buffer *buffer_create(sb_output *output, int width, int height) {
     return buffer;
 }
 
-static int output_render(sb_output *output) {
+static int output_physical_size(const sb_output *output, int *width, int *height) {
     uint64_t physical_width;
     uint64_t physical_height;
-    sb_buffer *buffer;
-    sb_buffer *previous;
 
     if (!output->configured || output->closed || output->logical_width <= 0 ||
         output->logical_height <= 0)
-        return 0;
-
+        return 1;
     physical_width =
         ((uint64_t)output->logical_width * output->preferred_scale + SB_SCALE_DENOMINATOR - 1U) /
         SB_SCALE_DENOMINATOR;
@@ -430,26 +505,12 @@ static int output_render(sb_output *output) {
         errno = EOVERFLOW;
         return -1;
     }
-    if (output->current && output->current->width == (int)physical_width &&
-        output->current->height == (int)physical_height)
-        return 0;
-    buffer = buffer_create(output, (int)physical_width, (int)physical_height);
-    if (!buffer)
-        return -1;
-    previous = output->current;
-    output->current = buffer;
-    buffer->busy = true;
+    *width = (int)physical_width;
+    *height = (int)physical_height;
+    return 0;
+}
 
-    wp_viewport_set_destination(output->viewport, output->logical_width, output->logical_height);
-    wl_surface_attach(output->surface, buffer->proxy, 0, 0);
-    wl_surface_damage_buffer(output->surface, 0, 0, buffer->width, buffer->height);
-    wl_surface_commit(output->surface);
-
-    if (previous && !previous->busy) {
-        output_unlink_buffer(output, previous);
-        buffer_destroy(previous);
-    }
-
+static void output_report(const sb_output *output, const sb_buffer *buffer) {
     if (output->app->json) {
         printf("{\"schema\":\"synapse.background.surface/v1\","
                "\"output\":%u,\"logicalWidth\":%d,\"logicalHeight\":%d,"
@@ -465,6 +526,37 @@ static int output_render(sb_output *output) {
                buffer->height, buffer->size);
     }
     fflush(stdout);
+}
+
+static void output_commit_buffer(sb_output *output, sb_buffer *buffer) {
+    sb_buffer *previous = output->current;
+    output->current = buffer;
+    buffer->busy = true;
+    wp_viewport_set_destination(output->viewport, output->logical_width, output->logical_height);
+    wl_surface_attach(output->surface, buffer->proxy, 0, 0);
+    wl_surface_damage_buffer(output->surface, 0, 0, buffer->width, buffer->height);
+    wl_surface_commit(output->surface);
+    if (previous && !previous->busy) {
+        output_unlink_buffer(output, previous);
+        buffer_destroy(previous);
+    }
+    output_report(output, buffer);
+}
+
+static int output_render(sb_output *output) {
+    int width = 0;
+    int height = 0;
+    int dimensions = output_physical_size(output, &width, &height);
+    sb_buffer *buffer;
+
+    if (dimensions != 0)
+        return dimensions > 0 ? 0 : -1;
+    if (output->current && output->current->width == width && output->current->height == height)
+        return 0;
+    buffer = buffer_create(output, width, height);
+    if (!buffer)
+        return -1;
+    output_commit_buffer(output, buffer);
     return 0;
 }
 
@@ -686,6 +778,67 @@ static size_t selected_output_count(const sb_app *app) {
     return count;
 }
 
+static int reload_theme_state(sb_app *app) {
+    typedef struct {
+        sb_output *output;
+        sb_buffer *buffer;
+    } staged_buffer;
+    staged_buffer staged[SB_MAX_OUTPUTS] = {{0}};
+    size_t staged_count = 0;
+    char wallpaper[SYNAPSE_PATH_MAX];
+    char previous_wallpaper[SYNAPSE_PATH_MAX];
+    uint32_t background = app->background_xrgb;
+    uint32_t previous_background = app->background_xrgb;
+
+    if (resolve_theme_state(app, wallpaper, sizeof(wallpaper), &background) != 0)
+        return -1;
+    if (strcmp(wallpaper, app->canonical_wallpaper) == 0 && background == app->background_xrgb)
+        return 0;
+    memcpy(previous_wallpaper, app->canonical_wallpaper, sizeof(previous_wallpaper));
+    memcpy(app->canonical_wallpaper, wallpaper, strlen(wallpaper) + 1U);
+    app->background_xrgb = background;
+
+    for (size_t index = 0; index < SB_MAX_OUTPUTS; ++index) {
+        sb_output *output = &app->outputs[index];
+        int width = 0;
+        int height = 0;
+        if (!output->active || !output_selected(output) || !output->layer_surface)
+            continue;
+        int dimensions = output_physical_size(output, &width, &height);
+        if (dimensions > 0)
+            continue;
+        if (dimensions < 0)
+            goto fail;
+        sb_buffer *buffer = buffer_create(output, width, height);
+        if (!buffer)
+            goto fail;
+        staged[staged_count++] = (staged_buffer){.output = output, .buffer = buffer};
+    }
+    for (size_t index = 0; index < staged_count; ++index)
+        output_commit_buffer(staged[index].output, staged[index].buffer);
+
+    if (app->json) {
+        fputs("{\"schema\":\"synapse.background.reload/v1\",\"wallpaper\":", stdout);
+        synapse_json_string(stdout, app->canonical_wallpaper);
+        printf(",\"outputs\":%zu}\n", staged_count);
+    } else {
+        printf(app->italian ? "Sfondo aggiornato su %zu uscite\n"
+                            : "Background updated on %zu outputs\n",
+               staged_count);
+    }
+    fflush(stdout);
+    return 0;
+
+fail:
+    for (size_t index = 0; index < staged_count; ++index) {
+        output_unlink_buffer(staged[index].output, staged[index].buffer);
+        buffer_destroy(staged[index].buffer);
+    }
+    memcpy(app->canonical_wallpaper, previous_wallpaper, sizeof(previous_wallpaper));
+    app->background_xrgb = previous_background;
+    return -1;
+}
+
 static int output_setup(sb_output *output) {
     sb_app *app = output->app;
 
@@ -781,9 +934,46 @@ static const struct wl_registry_listener registry_listener = {
     .global_remove = registry_global_remove,
 };
 
+static int drain_theme_events(int descriptor, bool *changed) {
+    union {
+        struct inotify_event alignment;
+        char bytes[SB_INOTIFY_BUFFER_SIZE];
+    } buffer;
+
+    *changed = false;
+    for (;;) {
+        ssize_t amount = read(descriptor, buffer.bytes, sizeof(buffer.bytes));
+        if (amount < 0 && errno == EINTR)
+            continue;
+        if (amount < 0 && errno == EAGAIN)
+            return 0;
+        if (amount <= 0)
+            return -1;
+        size_t offset = 0;
+        while (offset + sizeof(struct inotify_event) <= (size_t)amount) {
+            const struct inotify_event *event =
+                (const struct inotify_event *)(const void *)(buffer.bytes + offset);
+            size_t event_size = sizeof(*event) + event->len;
+            if (event_size > (size_t)amount - offset)
+                return -1;
+            if ((event->mask & IN_Q_OVERFLOW) != 0U)
+                *changed = true;
+            if ((event->mask & IN_IGNORED) != 0U)
+                return -1;
+            if (event->len > 0U && strnlen(event->name, event->len) < event->len &&
+                strcmp(event->name, "background") == 0)
+                *changed = true;
+            offset += event_size;
+        }
+        if (offset != (size_t)amount)
+            return -1;
+    }
+}
+
 static int dispatch_loop(sb_app *app) {
     sigset_t mask;
     int signal_fd;
+    int theme_fd = -1;
     int display_fd = wl_display_get_fd(app->display);
     int status = 0;
 
@@ -795,12 +985,25 @@ static int dispatch_loop(sb_app *app) {
     signal_fd = signalfd(-1, &mask, SFD_CLOEXEC | SFD_NONBLOCK);
     if (signal_fd < 0)
         return -1;
+    if (app->follow_theme) {
+        theme_fd = inotify_init1(IN_CLOEXEC | IN_NONBLOCK);
+        if (theme_fd < 0 ||
+            inotify_add_watch(theme_fd, app->theme_watch_directory,
+                              IN_MOVED_TO | IN_CREATE | IN_DELETE | IN_ATTRIB) < 0) {
+            if (theme_fd >= 0)
+                close(theme_fd);
+            close(signal_fd);
+            return -1;
+        }
+    }
 
     while (!app->failed) {
-        struct pollfd descriptors[2] = {
+        struct pollfd descriptors[3] = {
             {.fd = display_fd, .events = POLLIN},
             {.fd = signal_fd, .events = POLLIN},
+            {.fd = theme_fd, .events = POLLIN},
         };
+        nfds_t descriptor_count = theme_fd >= 0 ? 3U : 2U;
         while (wl_display_prepare_read(app->display) != 0) {
             if (wl_display_dispatch_pending(app->display) < 0) {
                 status = -1;
@@ -812,7 +1015,7 @@ static int dispatch_loop(sb_app *app) {
             status = -1;
             goto done;
         }
-        int ready = poll(descriptors, 2, -1);
+        int ready = poll(descriptors, descriptor_count, -1);
         if (ready < 0) {
             wl_display_cancel_read(app->display);
             if (errno == EINTR)
@@ -827,6 +1030,25 @@ static int dispatch_loop(sb_app *app) {
             if (consumed < 0 && errno != EAGAIN)
                 status = -1;
             break;
+        }
+        if (theme_fd >= 0 && (descriptors[2].revents & POLLIN) != 0) {
+            bool changed = false;
+            wl_display_cancel_read(app->display);
+            if (drain_theme_events(theme_fd, &changed) != 0) {
+                status = -1;
+                goto done;
+            }
+            if (changed && reload_theme_state(app) != 0)
+                fprintf(stderr, "%s: %s\n",
+                        app->italian ? "Aggiornamento sfondo rifiutato"
+                                     : "Background update rejected",
+                        strerror(errno));
+            continue;
+        }
+        if (theme_fd >= 0 && (descriptors[2].revents & (POLLERR | POLLHUP | POLLNVAL)) != 0) {
+            wl_display_cancel_read(app->display);
+            status = -1;
+            goto done;
         }
         if ((descriptors[0].revents & POLLIN) != 0) {
             if (wl_display_read_events(app->display) < 0 ||
@@ -844,6 +1066,8 @@ static int dispatch_loop(sb_app *app) {
     }
 
 done:
+    if (theme_fd >= 0)
+        close(theme_fd);
     close(signal_fd);
     return status;
 }
@@ -873,8 +1097,16 @@ static void app_destroy(sb_app *app) {
 static int run_background(sb_app *app) {
     char error[SB_ERROR_SIZE] = "";
 
-    if (sb_canonicalize_image(app->wallpaper, app->canonical_wallpaper,
-                              sizeof(app->canonical_wallpaper), error, sizeof(error)) != 0) {
+    if (app->follow_theme) {
+        if (resolve_theme_state(app, app->canonical_wallpaper, sizeof(app->canonical_wallpaper),
+                                &app->background_xrgb) != 0) {
+            fprintf(stderr, "%s: %s\n",
+                    app->italian ? "Stato tema rifiutato" : "Theme state rejected",
+                    strerror(errno));
+            return 2;
+        }
+    } else if (sb_canonicalize_image(app->wallpaper, app->canonical_wallpaper,
+                                     sizeof(app->canonical_wallpaper), error, sizeof(error)) != 0) {
         fprintf(stderr, "%s: %s\n", app->italian ? "Sfondo rifiutato" : "Wallpaper rejected",
                 error);
         return 2;
@@ -949,6 +1181,7 @@ int main(int argc, char **argv) {
     const char *check_path = NULL;
     int check_width = 2304;
     int check_height = 1440;
+    bool background_set = false;
 
     for (int index = 1; index < argc; ++index) {
         if (strcmp(argv[index], "--version") == 0) {
@@ -967,7 +1200,13 @@ int main(int argc, char **argv) {
             usage(stderr, app.italian);
             return 2;
         }
-        if (strcmp(argv[index], "--wallpaper") == 0) {
+        if (strcmp(argv[index], "--follow-theme") == 0) {
+            if (app.follow_theme) {
+                usage(stderr, app.italian);
+                return 2;
+            }
+            app.follow_theme = true;
+        } else if (strcmp(argv[index], "--wallpaper") == 0) {
             if (app.wallpaper) {
                 usage(stderr, app.italian);
                 return 2;
@@ -991,6 +1230,7 @@ int main(int argc, char **argv) {
                 fputs(app.italian ? "Colore non valido\n" : "Invalid color\n", stderr);
                 return 2;
             }
+            background_set = true;
         } else if (strcmp(argv[index], "--format") == 0) {
             const char *format = argv[++index];
             if (strcmp(format, "json") == 0)
@@ -1015,14 +1255,15 @@ int main(int argc, char **argv) {
         }
     }
 
-    if (check_path && (app.wallpaper || app.output_filter)) {
+    if ((check_path && (app.wallpaper || app.output_filter || app.follow_theme)) ||
+        (app.follow_theme && (app.wallpaper || background_set))) {
         usage(stderr, app.italian);
         return 2;
     }
     if (check_path)
         return run_check(check_path, check_width, check_height, app.background_xrgb, app.json,
                          app.italian);
-    if (!app.wallpaper) {
+    if (!app.wallpaper && !app.follow_theme) {
         usage(stderr, app.italian);
         return 2;
     }
