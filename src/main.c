@@ -851,7 +851,7 @@ static int output_setup(sb_output *output) {
         app->fractional_manager, output->surface);
     output->layer_surface = zwlr_layer_shell_v1_get_layer_surface(
         app->layer_shell, output->surface, output->proxy, ZWLR_LAYER_SHELL_V1_LAYER_BACKGROUND,
-        "synapse-background-candidate");
+        "synapse-background");
     if (!output->viewport || !output->fractional_scale || !output->layer_surface)
         return -1;
 
