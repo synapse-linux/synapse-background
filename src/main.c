@@ -462,7 +462,9 @@ static void layer_closed(void *data, struct zwlr_layer_surface_v1 *layer_surface
     sb_output *output = data;
     (void)layer_surface;
     output->closed = true;
-    output->app->failed = true;
+    fprintf(stderr, "%s %u\n",
+            output->app->italian ? "Superficie chiusa sull’uscita" : "Surface closed on output",
+            output->global_name);
 }
 
 static const struct zwlr_layer_surface_v1_listener layer_listener = {
