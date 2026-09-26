@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+# SPDX-License-Identifier: MIT
 set -euo pipefail
 binary=${1:?binary required}
 tmp=$(mktemp -d)
@@ -12,9 +13,9 @@ pixels=bytes([255,0,0, 0,255,0, 0,0,255, 255,255,255,
 path.write_bytes(b'P6\n4 2\n255\n'+pixels)
 PY
 
-"$binary" --version | grep -Fx 'synapse-background 0.1.0-alpha.1'
-LANG=C "$binary" --help | grep -Fq 'Usage:'
-LANG=it_IT.UTF-8 "$binary" --help | grep -Fq 'Uso:'
+"$binary" --version | grep -Fx 'synapse-background 0.1.0-alpha.2'
+LC_ALL=C "$binary" --help | grep -Fq 'Usage:'
+LC_ALL=it_IT.UTF-8 "$binary" --help | grep -Fq 'Usage:'
 
 "$binary" --check "$tmp/wide.ppm" --width 4 --height 4 --format json >"$tmp/check.json"
 python3 - "$tmp/check.json" <<'PY'

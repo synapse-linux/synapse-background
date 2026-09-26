@@ -1,4 +1,4 @@
-/* SPDX-License-Identifier: GPL-3.0-or-later */
+/* SPDX-License-Identifier: MIT */
 #define _GNU_SOURCE
 #include "image.h"
 
@@ -116,15 +116,6 @@ static void usage(FILE *stream, bool italian) {
               "  synapse-background --version\n",
               stream);
     }
-}
-
-static bool locale_is_italian(void) {
-    const char *locale = getenv("LC_ALL");
-    if (!locale || !*locale)
-        locale = getenv("LC_MESSAGES");
-    if (!locale || !*locale)
-        locale = getenv("LANG");
-    return locale && (strncmp(locale, "it_", 3) == 0 || strcmp(locale, "it") == 0);
 }
 
 static bool valid_output_name(const char *value) {
@@ -1176,7 +1167,7 @@ static int run_background(sb_app *app) {
 int main(int argc, char **argv) {
     sb_app app = {
         .background_xrgb = UINT32_C(0xff10151f),
-        .italian = locale_is_italian(),
+        .italian = false, /* CLI presentation is deterministic en_US. */
     };
     const char *check_path = NULL;
     int check_width = 2304;

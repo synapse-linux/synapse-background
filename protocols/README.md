@@ -1,3 +1,4 @@
+<!-- SPDX-License-Identifier: MIT -->
 # Wayland protocol provenance
 
 Generated sources are not committed. `wayland-scanner` consumes the locked XML

@@ -1,4 +1,4 @@
-/* SPDX-License-Identifier: GPL-3.0-or-later */
+/* SPDX-License-Identifier: MIT */
 #ifndef SYNAPSE_BACKGROUND_IMAGE_H
 #define SYNAPSE_BACKGROUND_IMAGE_H
 

@@ -1,4 +1,8 @@
+<!-- SPDX-License-Identifier: MIT -->
 # Synapse Background
+
+First-party source is MIT; imported protocol notices remain separate. See
+[license authority](docs/LICENSE-AUTHORITY.md).
 
 `Synapse Background` is an isolated C17 static-wallpaper provider candidate. It
 uses one bounded `wl_shm` XRGB8888 buffer per output and no client-side GPU API.
@@ -10,6 +14,9 @@ This branch is experimental and is not installed or integrated into the live
 session.
 
 ## Usage
+
+CLI presentation is deterministic `en_US` regardless of session locale. JSON
+identifiers, numeric values and machine contracts remain locale-neutral.
 
 ```console
 synapse-background --check wallpaper.webp --width 2304 --height 1440 --format json
