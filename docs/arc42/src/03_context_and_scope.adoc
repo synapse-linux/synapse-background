@@ -1,0 +1,56 @@
+// SPDX-License-Identifier: MIT
+[[section-system-scope-and-context]]
+== System Scope and Context
+
+=== Business Context
+
+`synapse-background` is a standalone, single-purpose Wayland static-wallpaper
+client. It decouples static desktop wallpaper display from Quickshell's Qt Quick
+scene graph so the desktop shell owns interactive UI surfaces (bars, panels,
+overlays) while `synapse-background` passively owns the non-interactive
+`BACKGROUND` layer using CPU-decoded `wl_shm` buffers.
+
+.C4 System Context — synapse-background operator, Wayland compositor, theme state, Quickshell boundary, and runtime libraries
+image::../../c4/images/01-system-context.svg[C4 System Context diagram for synapse-background showing Operator/Session Launcher, Synapse Theme State, Wayland Compositor, Quickshell single-owner boundary, shared runtime libraries, and Linux kernel VFS,width=760]
+
+=== Technical Context
+
+[cols="2,2,2,2",options="header"]
+|===
+|External Partner |Input to `synapse-background` |Output from `synapse-background` |Protocol / Interface
+
+|Operator / Session Launcher
+|Direct `argv` (`--wallpaper`, `--follow-theme`, `--check`, `--output`, `--background`, `--width`, `--height`, `--format`, `--version`, `--help`), `XDG_*` / `WAYLAND_DISPLAY`, `SIGINT`/`SIGTERM`
+|Deterministic `en_US` text or JSON v1 lines (`check/v1`, `surface/v1`, `reload/v1`) on `stdout`; diagnostics on `stderr`; exit codes `0`, `1`, `2`
+|POSIX process `argv`, `stdio`, signals (`signalfd`)
+
+|Wayland Compositor (Hyprland / wlroots)
+|Registry globals, `wl_output` hotplug/removal, `zxdg_output_v1.name`, `zwlr_layer_surface_v1.configure`/`closed`, `wp_fractional_scale_v1.preferred_scale`, `wl_buffer.release`
+|Layer surfaces (`BACKGROUND`, namespace `"synapse-background"`), `wp_viewport_set_destination`, `wl_shm_pool` (`memfd` fd) & `WL_SHM_FORMAT_XRGB8888` `wl_buffer` commits
+|Wayland wire protocol over `$XDG_RUNTIME_DIR/$WAYLAND_DISPLAY` (`libwayland-client` + 5 generated protocol bindings)
+
+|Synapse Theme State (`synapse-theme` writer)
+|`inotify` directory events (`IN_MOVED_TO`, `IN_CREATE`, `IN_DELETE`, `IN_ATTRIB`) on `$XDG_STATE_HOME/synapse/current`; symlink `background`; `theme.conf` (`background=#RRGGBB`, `<= 64 KiB`)
+|None (strictly passive, read-only observation)
+|Linux `inotify(7)` + POSIX VFS (`realpath`, `stat`, `synapse_read_file`)
+
+|Quickshell Desktop Shell
+|None (no direct IPC)
+|None (coexistence via single-wallpaper-owner contract)
+|Disjoint Wayland layer ownership (Quickshell owns bars/panels/overlays only)
+
+|`libsynapse-core`
+|Resolved XDG paths, bounded `theme.conf` buffer, trimmed lines, escaped JSON strings
+|Function calls (`synapse_xdg_state_home`, `synapse_xdg_config_home`, `synapse_read_file`, `synapse_trim`, `synapse_json_string`)
+|Dynamic C ABI (`<synapse/core.h>`, `-lsynapse-core`)
+
+|`gdk-pixbuf-2.0`
+|Image dimensions (`gdk_pixbuf_get_file_info`) and scaled 8-bit RGB/RGBA pixel buffers (`gdk_pixbuf_new_from_file_at_scale`)
+|Canonical regular file paths and planned `scaled_width` x `scaled_height` (invoked only in forked child or `--check`)
+|Dynamic C ABI (`libgdk_pixbuf-2.0`)
+
+|Linux Kernel & POSIX VFS
+|Anonymous SHM descriptors, shared mappings, child pipe/exit status, `poll(2)` readiness
+|`memfd_create`, `ftruncate`, `mmap`/`mprotect`/`munmap`, `fork`/`pipe2`/`kill`/`waitpid`, `signalfd`, `inotify_init1`, `poll`
+|Linux / POSIX.1-2008 syscalls
+|===

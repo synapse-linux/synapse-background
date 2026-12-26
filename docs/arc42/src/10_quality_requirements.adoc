@@ -1,0 +1,66 @@
+// SPDX-License-Identifier: MIT
+[[section-quality-scenarios]]
+== Quality Requirements
+
+=== Quality Tree
+
+Organized around ISO/IEC 25010 quality characteristics relevant to an
+experimental Wayland background provider:
+
+[source,text]
+----
+Quality (ISO/IEC 25010)
+├── Performance Efficiency
+│   ├── Zero-GPU Client Footprint (no EGL/OpenGL/Vulkan/dmabuf)
+│   └── Steady-State Memory Hygiene (1 XRGB8888 wl_shm buffer/output, client munmap, child _exit)
+├── Security & Safety
+│   ├── Bounded Input & Decode Budgets (16 outputs, 16,384 px, 32 MP, 64 MiB, 3 bufs, 10 s timeout)
+│   ├── No-Shell Direct-Argv Execution & Regular-File Canonicalization
+│   └── Hardened C17 PIE Compilation (FORTIFY=3, stack-protector-strong, RELRO/NOW)
+├── Functional Suitability
+│   ├── Exact Fractional Scaling (wlr-layer-shell + wp_viewporter + wp_fractional_scale_v1)
+│   └── Centered PreserveAspectCrop & Alpha Flattening (#RRGGBB)
+├── Reliability
+│   ├── Atomic Staged --follow-theme Reload & Rollback
+│   └── Hotplug Survival & Single-Wallpaper-Owner Boundary
+└── Maintainability & Compliance
+    ├── Deterministic en_US CLI & Locale-Neutral JSON v1 Contracts
+    └── MIT First-Party Licensing & Byte-Exact Upstream Protocol Provenance
+----
+
+=== Quality Scenarios
+
+[cols="2,3,3,3",options="header"]
+|===
+|Category |Stimulus & Environment |Expected Response |Measure
+
+|Performance Efficiency
+|Steady-state static wallpaper displayed on a `2304x1440` physical output in a nested or target Wayland compositor.
+|Client creates zero GPU/EGL contexts, commits one `XRGB8888` `wl_shm` buffer, closes `memfd`, unmaps client pages, and exits the decode child.
+|`0` client GPU APIs linked/opened; `1` active `wl_buffer` per output (`13,271,040` bytes at `2304x1440`); `0` mapped pixel pages in parent; physical i915 A/B GEM reduction required before live promotion.
+
+|Security & Safety (Decode Caps)
+|Caller supplies a non-regular path, an image `> 64 MiB`, an image `> 16,384 px` or `> 32 MP`, or a stalled codec input.
+|`sb_canonicalize_image()` / `sb_inspect_image()` rejects oversized/non-regular inputs before decode; `decode_in_child()` kills a stalled worker after `10 s`.
+|Exit code `2` on static rejection; `SIGKILL` + reap within `10,000 ms` on stall; `<= 3` outstanding resize buffers/output and `<= 16` outputs enforced; `tests/test_image.c` and `tests/run.sh` pass.
+
+|Security & Safety (Toolchain Hardening)
+|Source is compiled via `make` on x86-64 GCC/Clang.
+|First-party C17 code compiles cleanly under strict warnings with full PIE/RELRO/FORTIFY hardening and baseline x86-64 ISA.
+|`0` warnings under `-Wall -Wextra -Wpedantic -Werror -Wformat=2 -Wshadow -Wstrict-prototypes`; `-D_FORTIFY_SOURCE=3`, `-fstack-protector-strong`, `-Wl,-z,relro,-z,now -pie`, `-march=x86-64` present in `Makefile`.
+
+|Functional Suitability (Crop & Scaling)
+|Compositor reports logical size and fractional scale (e.g., `1536x960` at `scale120=180`), or `--check` inspects a non-matching aspect ratio (e.g., `6016x3384` -> `2304x1440`).
+|Computes exact integer physical buffer (`2304x1440`), plans centered `PreserveAspectCrop` (`scaled 2560x1440`, `cropX=128`, `cropY=0`), binds `wp_viewport_set_destination`, or fails closed if protocols are missing.
+|`tests/test_image.c` assertions pass `100%`; missing required Wayland protocol exits `1` without fallback scaling; visual screenshot comparison required before live cutover.
+
+|Reliability (Atomic Theme Reload)
+|In `--follow-theme` mode, `$XDG_STATE_HOME/synapse/current/background` changes while `theme.conf` is malformed or one output decode fails.
+|`reload_theme_state()` aborts before any `output_commit_buffer()`, destroys all staged buffers, restores prior state, logs rejection to `stderr`, and keeps prior wallpaper intact.
+|`0` blanked or partially updated outputs; `tests/run.sh` confirms invalid `theme.conf` exits `2` at startup; nested-compositor reload tests verify atomic commit/rollback.
+
+|Maintainability & Compliance (Locale & Provenance)
+|CLI runs under varied `LANG`/`LC_ALL`/`LC_MESSAGES`/`LANGUAGE` environments; distribution check runs against source tree.
+|Human CLI output stays byte-identical `en_US`; JSON schemas stay locale-neutral v1; MIT license, SPDX headers, and 5 upstream XML SHA-256 digests verify intact.
+|`tests/test_cli_locale.py` passes all `49` locale comparisons; `python3 -B tests/test_distribution.py` passes `100%` of license, SPDX, and SHA-256 checks.
+|===

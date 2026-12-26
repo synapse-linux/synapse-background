@@ -1,0 +1,102 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- SPDX-License-Identifier: MIT -->
+<svg xmlns="http://www.w3.org/2000/svg" width="980" height="532" viewBox="0 0 980 532" role="img" aria-label="C4 Deployment View — synapse-background">
+  <style>
+    text { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif; }
+    .title { font-size: 18px; font-weight: 700; fill: #0f172a; }
+    .subtitle { font-size: 12px; fill: #475569; }
+    .node-title { font-size: 12px; font-weight: 700; fill: #1e3a8a; }
+    .subnode-title { font-size: 11px; font-weight: 700; fill: #334155; }
+    .box-title { font-size: 12.5px; font-weight: 700; fill: #ffffff; }
+    .box-sub { font-size: 10px; fill: #e2e8f0; }
+    .edge-label { font-size: 10px; fill: #334155; }
+    .badge { font-size: 10px; font-weight: 700; fill: #9a3412; }
+  </style>
+
+  <defs>
+    <marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#475569"/>
+    </marker>
+    <filter id="shadow" x="-5%" y="-5%" width="110%" height="115%">
+      <feDropShadow dx="0" dy="1" stdDeviation="2" flood-opacity="0.08"/>
+    </filter>
+  </defs>
+
+  <rect width="980" height="532" rx="8" fill="#ffffff" stroke="#e2e8f0" stroke-width="1"/>
+  <text x="28" y="34" class="title">C4 Deployment View — synapse-background</text>
+  <text x="28" y="54" class="subtitle">Isolated build, nested-compositor qualification, and planned guarded user-session placement (arc42 §7).</text>
+
+  <!-- Outer Host Node -->
+  <rect x="28" y="72" width="924" height="416" rx="10" fill="#f8fafc" stroke="#94a3b8" stroke-width="1.5"/>
+  <text x="44" y="94" class="node-title">Linux x86-64 Host (x86-64-baseline, unprivileged user session — no root, no GPU client API)</text>
+
+  <!-- Routed VFS/inotify line cleanly above subnodes -->
+  <path d="M 808 134 L 808 112 L 192 112 L 192 132" fill="none" stroke="#475569" stroke-width="1.5" stroke-dasharray="4,3" marker-end="url(#arrow)"/>
+  <rect x="424" y="102" width="152" height="16" rx="3" fill="#f8fafc"/>
+  <text x="500" y="113" text-anchor="middle" class="edge-label">inotify + read-only VFS</text>
+
+  <!-- Left Subnode: synapse-background process -->
+  <rect x="48" y="134" width="288" height="232" rx="8" fill="#eff6ff" stroke="#93c5fd" stroke-width="1.2"/>
+  <text x="62" y="155" class="subnode-title">User Process: /usr/bin/synapse-background</text>
+
+  <rect x="64" y="170" width="256" height="84" rx="7" fill="#1f6fb2" filter="url(#shadow)"/>
+  <text x="192" y="193" text-anchor="middle" class="box-title">Parent Daemon Process</text>
+  <text x="192" y="210" text-anchor="middle" class="box-sub">Hardened C17 PIE (FORTIFY=3, RELRO/NOW)</text>
+  <text x="192" y="224" text-anchor="middle" class="box-sub">Holds wl_buffer proxies only (0 mapped pixels)</text>
+  <text x="192" y="238" text-anchor="middle" class="box-sub">Links libsynapse-core + libwayland-client</text>
+
+  <rect x="64" y="272" width="256" height="78" rx="7" fill="#0369a1" filter="url(#shadow)"/>
+  <text x="192" y="295" text-anchor="middle" class="box-title">Ephemeral Decode Child (fork)</text>
+  <text x="192" y="312" text-anchor="middle" class="box-sub">Loads gdk-pixbuf-2.0 per render/reload</text>
+  <text x="192" y="326" text-anchor="middle" class="box-sub">10 s timeout -&gt; SIGKILL; exits immediately</text>
+  <text x="192" y="340" text-anchor="middle" class="box-sub">Releases decoder heap upon _exit()</text>
+
+  <!-- Center Subnode: Wayland Compositor & Shell -->
+  <rect x="372" y="134" width="276" height="232" rx="8" fill="#f1f5f9" stroke="#cbd5e1" stroke-width="1.2"/>
+  <text x="386" y="155" class="subnode-title">Wayland Session ($XDG_RUNTIME_DIR)</text>
+
+  <rect x="388" y="170" width="244" height="84" rx="7" fill="#475569" filter="url(#shadow)"/>
+  <text x="510" y="193" text-anchor="middle" class="box-title">Wayland Compositor</text>
+  <text x="510" y="210" text-anchor="middle" class="box-sub">Nested (qualified) or Live Hyprland (gated)</text>
+  <text x="510" y="224" text-anchor="middle" class="box-sub">Receives memfd fd via wl_shm_create_pool</text>
+  <text x="510" y="238" text-anchor="middle" class="box-sub">Owns DRM/KMS &amp; i915 scanout/compositing</text>
+
+  <rect x="388" y="272" width="244" height="78" rx="7" fill="#64748b" filter="url(#shadow)"/>
+  <text x="510" y="295" text-anchor="middle" class="box-title">Quickshell (Sibling Client)</text>
+  <text x="510" y="312" text-anchor="middle" class="box-sub">Bar, panels, overlays only when transitioned</text>
+  <text x="510" y="326" text-anchor="middle" class="box-sub">Live ISO currently keeps Quickshell wallpaper</text>
+  <text x="510" y="340" text-anchor="middle" class="box-sub">Guarded cutover + rollback gate required</text>
+
+  <!-- Right Subnode: Filesystem & Package Artifacts -->
+  <rect x="684" y="134" width="248" height="232" rx="8" fill="#f1f5f9" stroke="#cbd5e1" stroke-width="1.2"/>
+  <text x="698" y="155" class="subnode-title">Host Filesystem &amp; Installed Notices</text>
+
+  <rect x="700" y="170" width="216" height="84" rx="7" fill="#64748b" filter="url(#shadow)"/>
+  <text x="808" y="193" text-anchor="middle" class="box-title">XDG State &amp; Config</text>
+  <text x="808" y="210" text-anchor="middle" class="box-sub">$XDG_STATE_HOME/synapse/current/</text>
+  <text x="808" y="224" text-anchor="middle" class="box-sub">$XDG_CONFIG_HOME/synapse/theme.conf</text>
+  <text x="808" y="238" text-anchor="middle" class="box-sub">Regular wallpaper image (&lt;= 64 MiB)</text>
+
+  <rect x="700" y="272" width="216" height="78" rx="7" fill="#475569" filter="url(#shadow)"/>
+  <text x="808" y="295" text-anchor="middle" class="box-title">Package Files (make install)</text>
+  <text x="808" y="312" text-anchor="middle" class="box-sub">/usr/bin/synapse-background</text>
+  <text x="808" y="326" text-anchor="middle" class="box-sub">/usr/share/licenses/synapse-background/</text>
+  <text x="808" y="340" text-anchor="middle" class="box-sub">LICENSE + 5 upstream protocol XMLs</text>
+
+  <!-- Bottom status banner inside host -->
+  <rect x="48" y="384" width="884" height="86" rx="8" fill="#fff7ed" stroke="#fdba74" stroke-width="1.2"/>
+  <text x="64" y="406" class="badge">Qualification &amp; Deployment Gate (e9c27cb)</text>
+  <text x="64" y="425" class="edge-label">Authorized now: isolated x86-64 builds, unit/CLI/locale/distribution tests, and nested-compositor measurements.</text>
+  <text x="64" y="442" class="edge-label">Not yet authorized: live ISO inclusion or disabling Quickshell wallpaper. Requires physical i915 A/B GEM/VRAM proof,</text>
+  <text x="64" y="458" class="edge-label">long-run reconnect &amp; multi-output hotplug qualification, visual screenshot diffing, package reproducibility, and guarded rollback.</text>
+
+  <!-- Edges -->
+  <line x1="320" y1="212" x2="386" y2="212" stroke="#475569" stroke-width="1.6" marker-end="url(#arrow)"/>
+  <rect x="326" y="191" width="54" height="15" rx="3" fill="#f8fafc"/>
+  <text x="353" y="202" text-anchor="middle" class="edge-label">wl_shm fd</text>
+
+  <line x1="192" y1="254" x2="192" y2="270" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
+  <line x1="510" y1="272" x2="510" y2="256" stroke="#475569" stroke-width="1.5" stroke-dasharray="4,3" marker-end="url(#arrow)"/>
+
+  <text x="28" y="512" class="subtitle">Zero network sockets, zero persistent daemon state, zero elevated privileges; aggregate package license: MIT + HPND-sell-variant.</text>
+</svg>

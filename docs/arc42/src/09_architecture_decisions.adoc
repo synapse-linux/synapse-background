@@ -1,0 +1,26 @@
+// SPDX-License-Identifier: MIT
+[[section-design-decisions]]
+== Architecture Decisions
+
+Each architectural decision is maintained as a single-source record under
+`docs/adr/` and indexed below.
+
+[cols="1,5,2,2",options="header"]
+|===
+|ADR |Title |Status |Date / Supersedes
+
+|link:../../adr/0001-zero-gpu-wl-shm-per-output-buffers.md[ADR-0001]
+|Zero-GPU static `wl_shm` per-output `XRGB8888` buffer design to offload i915/Quickshell VRAM
+|Accepted
+|2026-08-28
+
+|link:../../adr/0002-bounded-decode-caps-and-gdk-pixbuf-scaling.md[ADR-0002]
+|Hard decode/output caps (16 outputs / 32 MP / 64 MiB / 3 buffers) and forked `gdk-pixbuf` scaling
+|Accepted
+|2026-08-28
+
+|link:../../adr/0003-passive-follow-theme-and-single-wallpaper-owner.md[ADR-0003]
+|Passive `--follow-theme` state-symlink observation, atomic reload, and single-wallpaper-owner invariant
+|Accepted
+|2026-08-28
+|===

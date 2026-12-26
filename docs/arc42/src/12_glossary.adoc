@@ -1,0 +1,47 @@
+// SPDX-License-Identifier: MIT
+[[section-glossary]]
+== Glossary
+
+[cols="2,5",options="header"]
+|===
+|Term |Definition
+
+|`wl_shm`
+|Core Wayland shared-memory buffer mechanism allowing a client to pass CPU-rendered pixel buffers (backed here by `memfd_create`) to the compositor without using client-side GPU APIs.
+
+|`XRGB8888` (`WL_SHM_FORMAT_XRGB8888`)
+|32-bit opaque pixel format (8 bits unused/opaque top byte, 8 bits each for red, green, blue) used for all `synapse-background` output buffers after flattening source alpha onto the `#RRGGBB` fallback color.
+
+|`zwlr_layer_shell_v1`
+|Wayland layer-shell protocol (`wlr-layer-shell-unstable-v1`) used to attach full-screen surfaces to the `BACKGROUND` layer (`namespace="synapse-background"`, `exclusive_zone=-1`, `keyboard_interactivity=NONE`).
+
+|`wp_viewporter`
+|Wayland protocol (`viewporter`) used via `wp_viewport_set_destination` to map a physical-pixel `wl_buffer` cleanly onto the compositor's logical output dimensions.
+
+|`wp_fractional_scale_v1`
+|Wayland protocol (`fractional-scale-v1`) reporting preferred output scale in 120ths (`scale120`, bounded in `synapse-background` to `60..960`, i.e., `0.5x`–`8.0x`).
+
+|`zxdg_output_manager_v1`
+|Wayland protocol (`xdg-output-unstable-v1`) used alongside `wl_output` to resolve stable output connector names (such as `eDP-1` or `HEADLESS-1`) when `--output NAME` is specified.
+
+|`PreserveAspectCrop`
+|Centered cover-scaling semantics (`sb_plan_crop`): the source image is scaled uniformly without distortion until both dimensions meet or exceed the output dimensions, then symmetrically cropped around its center.
+
+|i915 GEM
+|Intel integrated graphics kernel driver (`i915`) Graphics Execution Manager object memory pool; reducing unnecessary wallpaper GEM allocations in Qt Quick / Quickshell is the primary motivation for this experimental provider.
+
+|Single-Wallpaper-Owner Invariant
+|Operational rule that exactly one client owns the Wayland `BACKGROUND` wallpaper surface on any given output; `synapse-background` must never run concurrently with Quickshell's active wallpaper surface on the same output.
+
+|Theme State Authority
+|Typed filesystem state read passively by `--follow-theme`: `$XDG_STATE_HOME/synapse/current/background` (symlink to a canonical regular image `<= 64 MiB`) paired with `$XDG_CONFIG_HOME/synapse/theme.conf` (`background=#RRGGBB`, `<= 64 KiB`).
+
+|Fail-Closed
+|Design invariant requiring `synapse-background` to refuse startup or reject an update (preserving prior displayed state on runtime reloads) whenever required Wayland protocols, exact scaling, file constraints, or theme state validation fail.
+
+|`libsynapse-core`
+|Released first-party Synapse C11 shared library dynamically linked by `synapse-background` for XDG path resolution, bounded file reads, string trimming, and JSON string escaping.
+
+|`wayland-scanner`
+|Build-time code generator that converts the five SHA-256-locked upstream XML files in `protocols/` into ephemeral C headers and private protocol glue under `build/protocol/`.
+|===

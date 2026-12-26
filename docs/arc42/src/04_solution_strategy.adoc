@@ -1,0 +1,31 @@
+// SPDX-License-Identifier: MIT
+[[section-solution-strategy]]
+== Solution Strategy
+
+`synapse-background` achieves its five quality goals from <<section-introduction-and-goals>>
+through five core architectural choices:
+
+[cols="2,3,2",options="header"]
+|===
+|Quality Goal |Architectural Strategy |Key Decision / Mechanism
+
+|1. Resource Efficiency (Zero-GPU Footprint)
+|Avoid all client-side GPU contexts and scene graphs. Submit one physical-sized `WL_SHM_FORMAT_XRGB8888` `wl_shm` buffer per output backed by `memfd_create`, seal read-only (`mprotect`), and immediately `munmap` the client address space. Run `gdk-pixbuf` only inside a short-lived forked child so all decoder allocations vanish on `_exit()`.
+|link:../../adr/0001-zero-gpu-wl-shm-per-output-buffers.md[ADR-0001], `buffer_create()`, `decode_in_child()`
+
+|2. Boundedness & Memory Safety
+|Reject non-regular files, oversized compressed inputs (`> 64 MiB`), oversized images/outputs (`> 16,384 px/side` or `> 32 MP`), invalid scales (`< 60` or `> 960`), > 16 outputs, > 3 resize buffers/output, and `> 64 KiB` `theme.conf` before allocation. Isolate codec execution in a `10 s` timeout child process (`SIGKILL` on hang). Compile hardened C17 PIE.
+|link:../../adr/0002-bounded-decode-caps-and-gdk-pixbuf-scaling.md[ADR-0002], `src/image.h`, `Makefile`
+
+|3. Visual & Scaling Fidelity
+|Require `zwlr_layer_shell_v1`, `wp_viewporter`, and `wp_fractional_scale_manager_v1` at bind time and fail closed if absent. Compute exact physical pixel dimensions with integer ceiling math, apply centered `PreserveAspectCrop` geometry (`sb_plan_crop`), and flatten alpha onto `#RRGGBB`.
+|link:../../adr/0001-zero-gpu-wl-shm-per-output-buffers.md[ADR-0001], `output_physical_size()`, `sb_plan_crop()`
+
+|4. Fail-Closed Reliability & Atomic Updates
+|Drive Wayland, `signalfd`, and `inotify` from a single non-blocking `poll(2)` loop. On `--follow-theme` updates, validate both `current/background` and `theme.conf`, stage new buffers for every active selected output before committing any surface, and roll back completely if any output fails. Enforce single wallpaper ownership against Quickshell.
+|link:../../adr/0003-passive-follow-theme-and-single-wallpaper-owner.md[ADR-0003], `dispatch_loop()`, `reload_theme_state()`
+
+|5. Contract Determinism & Provenance Hygiene
+|Hardcode CLI text presentation to `en_US` (`app.italian = false`), emit locale-neutral JSON v1 schemas via `synapse_json_string`, build protocol glue from locked upstream XMLs at compile time without committing generated code, and verify MIT + upstream protocol SHA-256 digests in `tests/test_distribution.py`.
+|`tests/test_cli_locale.py`, `tests/test_distribution.py`, `protocols/README.md`
+|===

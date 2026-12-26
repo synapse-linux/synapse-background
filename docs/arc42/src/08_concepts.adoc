@@ -1,0 +1,74 @@
+// SPDX-License-Identifier: MIT
+[[section-concepts]]
+== Crosscutting Concepts
+
+=== Resource Budgets & Bounded Arithmetic
+
+Every runtime allocation and external input is guarded by explicit compile-time
+caps (`src/image.h`, `src/main.c`) and overflow-checked integer arithmetic
+(`uint64_t`, `SIZE_MAX / stride`):
+
+* **Outputs:** `SB_MAX_OUTPUTS = 16`
+* **Image & output geometry:** `SB_MAX_DIMENSION = 16,384` px/side;
+  `SB_MAX_SOURCE_PIXELS = 33,554,432` (32 MP)
+* **Compressed image size:** `SB_MAX_IMAGE_BYTES = 64 MiB`
+* **In-flight resize buffers per output:** `SB_MAX_BUFFERS_PER_OUTPUT = 3`
+* **Fractional scale (`scale120`):** `[60, 960]` (`0.5x`–`8.0x`, denominator `120`)
+* **Theme configuration file:** `SB_THEME_FILE_LIMIT = 64 KiB`
+* **Output selector (`--output NAME`):** 1–63 characters from `[A-Za-z0-9._:-]`
+* **Child decode wall-clock budget:** `10,000 ms` (`poll(2)` -> `SIGKILL`)
+
+=== Security, Isolation & Hardening
+
+* **No shell execution:** Paths, output names, environment values, and
+  compositor metadata are never passed to `system()`, `popen()`, or a shell.
+* **Canonical regular-file checks:** `sb_canonicalize_image()` resolves paths
+  via `realpath(3)` (`< PATH_MAX`) and rejects non-regular files (`!S_ISREG`)
+  before opening.
+* **Process-isolated decoding:** Every live render runs `gdk-pixbuf` inside a
+  short-lived `fork()` worker (`decode_in_child()`), communicating only a fixed
+  `sb_decode_result` struct over an `O_CLOEXEC` pipe and writing pixels into a
+  shared `memfd` mapping. On exit (`_exit()`), all decoder heap memory is
+  reclaimed by the kernel.
+* **Client mapping release:** After child decode succeeds, the parent marks the
+  `memfd` mapping `PROT_READ`, creates the `wl_shm_pool` and `wl_buffer`,
+  closes the file descriptor, destroys the pool, and immediately calls
+  `munmap()` so the steady-state daemon keeps zero writable or mapped pixel
+  pages.
+* **Toolchain hardening:** Compiled as C17 PIE (`-fPIE -pie`,
+  `-D_FORTIFY_SOURCE=3`, `-fstack-protector-strong`, `-Wl,-z,relro,-z,now`,
+  `-march=x86-64 -mtune=generic`) with strict warnings (`-Wall -Wextra
+  -Wpedantic -Werror -Wformat=2 -Wshadow -Wstrict-prototypes`).
+
+=== Localization & Machine Contracts
+
+* **Human CLI output:** Deterministic `en_US` regardless of `LANG`, `LC_ALL`,
+  `LC_MESSAGES`, or `LANGUAGE` (`app.italian = false`; verified by 49
+  comparisons in `tests/test_cli_locale.py`).
+* **Machine JSON contracts (`--format json`):** Locale-neutral, exact-major v1
+  schemas emitted via `synapse_json_string()` from `libsynapse-core`:
+  - `synapse.background.check/v1`
+  - `synapse.background.surface/v1`
+  - `synapse.background.reload/v1`
+
+=== Error Handling & Fail-Closed Lifecycle
+
+* **Exit code semantics:** `0` for clean completion or `SIGINT`/`SIGTERM`; `2`
+  for invalid CLI usage, rejected image inputs, invalid `#RRGGBB` colors, or
+  invalid startup theme state; `1` for Wayland connection loss, missing
+  required protocols, unmatched `--output`, or fatal render/decode failures.
+* **Runtime theme rejections:** Invalid updates arriving on `inotify` during
+  `--follow-theme` are logged to `stderr` (`Background update rejected`) and
+  rolled back without exiting or blanking the currently displayed wallpaper.
+
+=== Testability & Provenance Verification
+
+* `src/image.c` is decoupled from Wayland so `tests/test_image.c` tests crop
+  geometry, overflow rejection, and color parsing directly.
+* `tests/run.sh` exercises CLI parsing, JSON v1 output, symlink
+  canonicalization, invalid inputs, and `--follow-theme` startup validation
+  without requiring a live compositor.
+* `tests/test_distribution.py` enforces MIT license text, `SPDX-License-Identifier: MIT`
+  markers on first-party build/source/test files, presence of
+  `docs/LICENSE-AUTHORITY.md`, and byte-exact SHA-256 digests plus
+  `<copyright>` notices on all five upstream XML files in `protocols/`.
