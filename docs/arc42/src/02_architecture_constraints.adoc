@@ -1,0 +1,50 @@
+// SPDX-License-Identifier: MIT
+[[section-architecture-constraints]]
+== Architecture Constraints
+
+=== Technical Constraints
+
+[cols="2,5",options="header"]
+|===
+|Constraint |Background & Enforcement
+
+|C17 native runtime, zero shell execution
+|Authoritative runtime is bounded C17 (`-std=c17`). Image paths, output names, compositor metadata, and environment variables must never be passed to a shell (`AGENTS.md`).
+
+|Zero client-side GPU path
+|Retain one output-sized `XRGB8888` `wl_shm` buffer per active output. Adding EGL, OpenGL, Vulkan, or dmabuf client code is prohibited without separate measurement evidence and review (`AGENTS.md`).
+
+|Mandatory Wayland protocols (fail-closed)
+|Must bind `wl_compositor`, `wl_shm`, `zwlr_layer_shell_v1`, `wp_viewporter`, and `wp_fractional_scale_manager_v1` (plus `zxdg_output_manager_v1` when `--output NAME` is set). Refuse to run if exact physical sizing is unavailable.
+
+|Hard resource & decode caps
+|Compile-time bounds in `src/image.h` and `src/main.c`: `SB_MAX_OUTPUTS=16`, `SB_MAX_DIMENSION=16384`, `SB_MAX_SOURCE_PIXELS=33554432` (32 MP), `SB_MAX_IMAGE_BYTES=64 MiB`, `SB_MAX_BUFFERS_PER_OUTPUT=3`, `SB_THEME_FILE_LIMIT=64 KiB`, fractional scale `[60, 960]` / 120, and `10 s` child decode timeout.
+
+|Released `libsynapse-core` dependency
+|Build and link dynamically against released `libsynapse-core` (`pkg-config synapse-core` or `CORE_ROOT`); never copy `core.c` into this repository (`AGENTS.md`, `Makefile`).
+
+|Hardening & baseline ISA
+|`Makefile` enforces `-Wall -Wextra -Wpedantic -Werror -Wformat=2 -Wshadow -Wstrict-prototypes`, `-D_FORTIFY_SOURCE=3`, `-fstack-protector-strong`, `-fPIE`, `-Wl,-z,relro,-z,now -pie`, and `-march=x86-64 -mtune=generic`. External SDK headers are classified via `-isystem` for strict GCC/Clang compliance.
+|===
+
+=== Organizational & Policy Constraints
+
+[cols="2,5",options="header"]
+|===
+|Constraint |Background & Enforcement
+
+|Experimental & guarded live-deployment gate
+|Only isolated builds and nested-compositor qualification are authorized on `e9c27cb`. Replacing Quickshell's live wallpaper requires physical i915 A/B GEM/VRAM evidence, multi-output/reconnect qualification, visual screenshot diffing, package reproducibility, and an independently authorized guarded deployment with automatic rollback.
+
+|Single-wallpaper-owner invariant
+|Exactly one provider may own the `BACKGROUND` layer on an output. `synapse-background` must not run alongside an active Quickshell wallpaper surface on the same output.
+
+|First-party MIT & retained upstream protocol notices
+|First-party C, tests, build definitions, and docs are MIT (`SPDX-License-Identifier: MIT`). The five protocol XML files under `protocols/` are not relicensed; exact upstream bytes and `<copyright>` notices (`MIT` and `HPND-sell-variant`) are verified by `tests/test_distribution.py` and installed by `make install`.
+
+|CLI localization & machine contracts
+|Human CLI output is deterministic `en_US` regardless of `LANG`, `LC_ALL`, `LC_MESSAGES`, or `LANGUAGE` (verified by `tests/test_cli_locale.py`). JSON v1 outputs remain locale-neutral and exact-major. Once the CLI is declared definitive, localized man pages are required for all 64 pinned Synapse locales (not yet generated in this experimental alpha).
+
+|Public documentation independence & Git Flow
+|Public docs describe `synapse-background` on its own terms without proprietary product comparisons. Source development uses Git Flow (`develop`, `feature/*`, `release/*`, `hotfix/*`, accepted releases on `main`).
+|===

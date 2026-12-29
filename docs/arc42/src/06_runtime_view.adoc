@@ -1,0 +1,65 @@
+// SPDX-License-Identifier: MIT
+[[section-runtime-view]]
+== Runtime View
+
+=== Scenario 1: Startup, Protocol Binding & Initial Output Commit
+
+1. `main()` validates CLI flags and rejects mutually exclusive combinations
+   (exit code `2`).
+2. `run_background()` resolves either `--wallpaper` (`sb_canonicalize_image`)
+   or `--follow-theme` (`resolve_theme_state`: canonicalizes
+   `$XDG_STATE_HOME/synapse/current/background` and reads a single valid
+   `background=#RRGGBB` from `$XDG_CONFIG_HOME/synapse/theme.conf`). Any
+   rejection exits immediately with code `2` before touching Wayland.
+3. Connects via `wl_display_connect(NULL)`, binds registry globals, and performs
+   a roundtrip. If any of `wl_compositor`, `wl_shm`, `zwlr_layer_shell_v1`,
+   `wp_fractional_scale_manager_v1`, `wp_viewporter`, or at least one
+   `wl_output` is missing, `run_background()` cleans up and exits with code `1`.
+4. If `--output NAME` is set, verifies `zxdg_output_manager_v1`, attaches
+   `zxdg_output_v1` listeners, roundtrips, and fails closed (exit `1`) if no
+   output matches `NAME`.
+5. For each selected output, `output_setup()` creates the `wl_surface`,
+   `wp_viewport`, `wp_fractional_scale_v1`, and `BACKGROUND`
+   `zwlr_layer_surface_v1` (anchored to all four edges, `exclusive_zone = -1`,
+   `keyboard_interactivity = NONE`, size `0x0`) and commits an empty surface to
+   trigger compositor configuration.
+6. Upon `layer_configure` (and any subsequent `preferred_scale` update),
+   `output_render()` computes physical pixel dimensions, invokes
+   `buffer_create()`, commits the new `wl_buffer` with
+   `wp_viewport_set_destination`, and prints a `synapse.background.surface/v1`
+   record.
+
+=== Scenario 2: Passive `--follow-theme` Atomic Reload & Forked SHM Decode
+
+.C4 Runtime View — event-driven --follow-theme reload, forked child decode, and fail-closed rollback
+image::../../c4/images/03-runtime.svg[C4 Runtime View sequence diagram for synapse-background showing inotify notification, theme state validation, memfd SHM allocation, forked 10s-bounded gdk-pixbuf child decode, PROT_READ sealing, atomic multi-output commit, and rollback on failure,width=760]
+
+Key behavioral invariants of `reload_theme_state()`:
+
+* **No-op suppression:** If canonical wallpaper path and `#RRGGBB` fallback
+  color match the active state, no decode or buffer allocation occurs.
+* **All-or-nothing staging:** New `wl_shm` buffers are decoded and staged for
+  every active selected output before `output_commit_buffer()` is called on any
+  output.
+* **Fail-closed rollback:** If `resolve_theme_state()` fails, or if any output
+  hits buffer/dimension caps or child decode timeout (`10 s` -> `SIGKILL`), all
+  staged buffers are unlinked and destroyed, `canonical_wallpaper` and
+  `background_xrgb` are restored, the daemon logs `"Background update rejected"`
+  to `stderr`, and the previous wallpaper remains displayed.
+
+=== Scenario 3: Output Resize, Hotplug & Clean Shutdown
+
+* **Fractional scale or logical resize:** `fractional_preferred_scale` and
+  `layer_configure` re-check `output_physical_size()`. If physical dimensions
+  changed, a new buffer is rendered and committed; the previous buffer is
+  destroyed immediately if not busy, or later inside `buffer_release()` when
+  the compositor releases it (bounded at `<= 3` concurrent buffers/output).
+* **Output hotplug & removal:** New `wl_output` globals added after
+  `registry_ready` are bound up to `SB_MAX_OUTPUTS` (16) and configured if they
+  match `--output`. On `registry_global_remove`, only that output's buffers and
+  proxies are destroyed; the daemon remains alive across zero-output periods.
+* **Shutdown & compositor loss:** `SIGINT` and `SIGTERM` are caught via
+  `signalfd` inside `dispatch_loop()`, exiting cleanly with status `0` after
+  `app_destroy()`. Compositor disconnect (`POLLERR`/`POLLHUP`), `IN_IGNORED` on
+  the watched theme directory, or an internal `app->failed` latch exits cleanly
+  with status `1`.

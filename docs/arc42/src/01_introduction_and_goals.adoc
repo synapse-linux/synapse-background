@@ -1,0 +1,92 @@
+// SPDX-License-Identifier: MIT
+[[section-introduction-and-goals]]
+== Introduction and Goals
+
+=== Requirements Overview
+
+`synapse-background` (`0.1.0-alpha.2`, baseline `e9c27cb`) is an experimental,
+zero-GPU C17 static-wallpaper daemon candidate for Wayland sessions in Synapse
+Linux. Its core architectural purpose is to test whether offloading static
+full-screen desktop wallpapers from the Qt Quick / Quickshell scene graph into
+a minimal `wl_shm` client reduces Intel i915 GEM / GPU memory consumption while
+Quickshell continues to own bars, panels, and overlays.
+
+Implemented functional scope in `e9c27cb`:
+
+* **Static wallpaper rendering (`--wallpaper FILE`):** Validates a regular
+  image, decodes and crops it (`PreserveAspectCrop`) inside a forked worker,
+  flattens alpha over a `#RRGGBB` fallback color (default `#10151f`), and
+  commits one output-sized `WL_SHM_FORMAT_XRGB8888` `wl_shm` buffer per owned
+  output on `ZWLR_LAYER_SHELL_V1_LAYER_BACKGROUND`.
+* **Exact fractional scaling & hotplug:** Computes physical buffer sizes from
+  `zwlr_layer_surface_v1.configure` and `wp_fractional_scale_v1.preferred_scale`,
+  maps buffers to logical surface sizes via `wp_viewporter`, handles output
+  hotplug/removal without terminating, and optionally restricts ownership to
+  one named output (`--output NAME` via `zxdg_output_manager_v1`).
+* **Passive theme following (`--follow-theme`):** Watches
+  `$XDG_STATE_HOME/synapse/current/background` via `inotify`, validates both
+  the canonical regular image and `$XDG_CONFIG_HOME/synapse/theme.conf`
+  (`background=#RRGGBB`), and commits new per-output buffers atomically (or
+  rolls back cleanly on any failure).
+* **Offline validation & machine contracts (`--check`, `--format json`):**
+  Validates image dimensions, crop math, and decode offline; emits
+  deterministic `en_US` human text and locale-neutral JSON v1 schemas
+  (`synapse.background.check/v1`, `synapse.background.surface/v1`,
+  `synapse.background.reload/v1`).
+
+[NOTE]
+====
+**Maturity boundary:** `synapse-background` is experimental and is **not**
+installed or enabled in the live Synapse session or ISO. Only isolated builds
+and nested-compositor qualification runs are currently authorized.
+====
+
+=== Quality Goals
+
+[cols="1,2,4",options="header"]
+|===
+|Priority |Quality Goal |Motivation & Target
+
+|1
+|Resource Efficiency (Zero-GPU Footprint)
+|Use zero client-side GPU APIs (no EGL, OpenGL, Vulkan, or dmabuf); hold at most one active `XRGB8888` `wl_shm` buffer per output, `munmap` client mappings immediately after `wl_buffer` creation, and reclaim decoder heap via child `_exit()`.
+
+|2
+|Boundedness & Memory Safety
+|Fail closed on untrusted inputs and protocol gaps; enforce hard compile-time caps (16 outputs, 16,384 px/side, 32 MP, 64 MiB compressed input, 3 outstanding resize buffers/output, 64 KiB `theme.conf`, 10 s child decode timeout) with hardened C17 PIE compilation.
+
+|3
+|Visual & Scaling Fidelity
+|Match exact physical output pixels under fractional scaling (`60..960` / 120ths) via `wp_viewporter` + `wp_fractional_scale_v1` with centered `PreserveAspectCrop` and alpha flattening; fail closed if exact sizing protocols are absent.
+
+|4
+|Fail-Closed Reliability & Atomic Updates
+|Never blank or tear multi-output wallpapers on bad theme writes or transient decode errors; stage all outputs before commit and preserve the single-wallpaper-owner invariant with Quickshell.
+
+|5
+|Contract Determinism & Provenance Hygiene
+|Keep human CLI output deterministic `en_US` regardless of locale, machine JSON v1 locale-neutral, first-party source MIT-licensed, and upstream Wayland protocol XMLs byte-exact.
+|===
+
+=== Stakeholders
+
+[cols="2,2,4",options="header"]
+|===
+|Role |Contact / Owner |Expectations
+
+|Synapse Linux Owner & Maintainer
+|Repository maintainer (`AGENTS.md`, `docs/LICENSE-AUTHORITY.md`)
+|Measurable i915 GEM/VRAM reduction without visual regressions, strict C17 hardening, clean MIT / upstream protocol provenance, and guarded live cutover with automatic rollback.
+
+|Desktop / Shell Maintainers (Quickshell & `synapse-theme`)
+|Synapse shell and theme repositories
+|Clear single-wallpaper-owner boundary (bars/panels remain in Quickshell) and passive read-only observation of `$XDG_STATE_HOME/synapse/current/background` and `$XDG_CONFIG_HOME/synapse/theme.conf`.
+
+|Packaging & Release Engineers
+|Synapse packaging / ISO pipeline
+|Reproducible x86-64-baseline builds linking released `libsynapse-core`, intact upstream protocol notices (`MIT` + `HPND-sell-variant`), and green `make test` gates.
+
+|Desktop Operators & Qualification Testers
+|End users (post-qualification) & test harness
+|Predictable deterministic `en_US` CLI and JSON v1 telemetry (`--check`, `--format json`), clear failure exit codes, and safe isolated `--output` testing.
+|===

@@ -1,0 +1,45 @@
+// SPDX-License-Identifier: MIT
+[[section-deployment-view]]
+== Deployment View
+
+=== Runtime Topology & Packaging Layout
+
+`synapse-background` runs as a single unprivileged user-session process on
+x86-64 Linux (`-march=x86-64 -mtune=generic`) with no root privileges, no
+network listeners, no persistent state files, and no GPU driver context.
+
+.C4 Deployment View — isolated host runtime, Wayland session boundary, XDG theme state, and qualification gate
+image::../../c4/images/04-deployment.svg[C4 Deployment View diagram for synapse-background showing Linux x86-64 host, parent daemon process, ephemeral forked decode child, Wayland compositor, sibling Quickshell client, XDG theme state, installed package files, and qualification gate,width=760]
+
+=== Installed File Layout (`make install`)
+
+[cols="3,4",options="header"]
+|===
+|Installed Path (`PREFIX=/usr`) |Purpose & Provenance
+
+|`/usr/bin/synapse-background`
+|Hardened C17 PIE executable (`0755`), dynamically linked to `libsynapse-core`, `libwayland-client`, `libgdk_pixbuf-2.0`, and `libc`.
+
+|`/usr/share/doc/synapse-background/README.md`
+|Repository entry-point summary (`MIT`).
+
+|`/usr/share/doc/synapse-background/LICENSE-AUTHORITY.md`
+|First-party MIT authority and upstream protocol provenance record (`MIT`).
+
+|`/usr/share/licenses/synapse-background/LICENSE`
+|First-party MIT license text.
+
+|`/usr/share/licenses/synapse-background/protocols/*.xml` & `README.md`
+|Byte-exact upstream Wayland protocol XML notices (`MIT` + `HPND-sell-variant`) retained alongside the first-party license.
+|===
+
+=== Qualification Boundary (Current vs. Planned Live Deployment)
+
+* **Authorized today (`e9c27cb`):** Isolated x86-64 builds, `make test`
+  (distribution, unit, CLI, and 49 locale checks), and nested-compositor
+  resource/functional measurements.
+* **Not yet authorized:** Inclusion in the live Synapse ISO or disabling
+  Quickshell's live wallpaper surface. Promotion to the live session is gated
+  on physical Intel i915 A/B GEM/VRAM measurement, long-run reconnect and
+  multi-output hotplug qualification, visual screenshot diffing, reproducible
+  package verification, and a guarded live transition with automatic rollback.

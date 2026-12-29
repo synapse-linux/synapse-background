@@ -1,0 +1,220 @@
+// SPDX-License-Identifier: MIT
+= Synapse Background — User Manual
+:doctype: article
+:toc: left
+:toclevels: 3
+:icons: font
+:sectlinks:
+
+This operator manual describes how to build, validate, run, and troubleshoot
+`synapse-background` (`0.1.0-alpha.2`, unreleased). For system architecture,
+C4 views, ADRs, and qualification boundaries, see the
+link:../arc42/arc42-template.adoc[arc42 Architecture Documentation].
+
+[IMPORTANT]
+====
+**Experimental status:** `synapse-background` is **not** installed or enabled
+in the live Synapse session or ISO. Only isolated builds and nested-compositor
+qualification runs are currently authorized. Never run `synapse-background`
+concurrently with Quickshell's active wallpaper surface on the same output.
+====
+
+== Prerequisites & Building
+
+`synapse-background` requires a C17 toolchain, GNU Make, `pkg-config`,
+`wayland-scanner`, released `libsynapse-core`, `wayland-client`, and
+`gdk-pixbuf-2.0`.
+
+[source,console]
+----
+# Build against system-installed libsynapse-core
+make
+make test
+
+# Or point CORE_ROOT at a staged libsynapse-core prefix
+make CORE_ROOT=/path/to/core-stage
+make test CORE_ROOT=/path/to/core-stage
+----
+
+`make test` executes four checks:
+
+1. `python3 -B tests/test_distribution.py` — MIT license, SPDX markers, and
+   byte-exact SHA-256 verification of the five upstream Wayland protocol XMLs.
+2. `build/test-image` — unit tests for centered `PreserveAspectCrop` geometry
+   and `#RRGGBB` color parsing.
+3. `./tests/run.sh` — CLI mode validation, JSON v1 check output, symlink
+   canonicalization, output-name validation, and fail-closed `--follow-theme`
+   handling.
+4. `python3 -B tests/test_cli_locale.py` — 49 comparisons confirming
+   deterministic `en_US` CLI output regardless of `LANG`, `LC_ALL`,
+   `LC_MESSAGES`, or `LANGUAGE`.
+
+== Offline Image Validation (`--check`)
+
+Use `--check` before attaching to a compositor to verify that an image file
+resolves to a regular file within the hard limits (<= 64 MiB compressed,
+<= 16,384 px per side, <= 32 MP) and decodes cleanly for a target output size.
+Default check dimensions are `2304x1440` with fallback color `#10151f`.
+
+[source,console]
+----
+# Human-readable deterministic en_US output
+synapse-background --check wallpaper.webp --width 2304 --height 1440
+
+# Machine-readable locale-neutral JSON v1 output
+synapse-background --check wallpaper.webp --width 2304 --height 1440 --format json
+----
+
+Sample JSON output (`synapse.background.check/v1`):
+
+[source,json]
+----
+{"schema":"synapse.background.check/v1","path":"/canonical/path/wallpaper.webp","sourceWidth":3840,"sourceHeight":2160,"scaledWidth":2560,"scaledHeight":1440,"cropX":128,"cropY":0,"outputWidth":2304,"outputHeight":1440,"bytes":13271040}
+----
+
+== Running Static Wallpapers (`--wallpaper`)
+
+Launch `synapse-background` directly via argv inside a nested Wayland
+compositor (or an isolated output where no other wallpaper owner is active).
+The compositor must advertise `zwlr_layer_shell_v1`, `wp_viewporter`, and
+`wp_fractional_scale_manager_v1`.
+
+[source,console]
+----
+# Own all active outputs with an explicit alpha-flattening fallback color
+synapse-background --wallpaper wallpaper.webp --background '#10151f' --format json
+
+# Own only one named output (requires zxdg_output_manager_v1)
+synapse-background --wallpaper wallpaper.webp --output eDP-1 --format json
+----
+
+When each output is configured and committed, `synapse-background` prints one
+status record per surface (JSON schema `synapse.background.surface/v1`):
+
+[source,json]
+----
+{"schema":"synapse.background.surface/v1","output":42,"logicalWidth":1536,"logicalHeight":960,"scale120":180,"bufferWidth":2304,"bufferHeight":1440,"bytes":13271040}
+----
+
+Send `SIGINT` or `SIGTERM` for clean shutdown (exit code `0`).
+
+// TODO: capture screenshot of synapse-background rendering a static wallpaper in a nested Wayland compositor with fractional scaling alongside JSON surface telemetry.
+
+== Following Synapse Theme State (`--follow-theme`)
+
+In `--follow-theme` mode, `synapse-background` passively observes the typed
+theme state maintained by `synapse-theme` without executing shells or polling:
+
+* **Wallpaper symlink:** `$XDG_STATE_HOME/synapse/current/background`
+  (defaults to `$HOME/.local/state/synapse/current/background`) — must resolve
+  to a regular image file `<= 64 MiB`.
+* **Fallback palette:** `$XDG_CONFIG_HOME/synapse/theme.conf`
+  (defaults to `$HOME/.config/synapse/theme.conf`, `<= 64 KiB`) — must contain
+  exactly one `background=#RRGGBB` line.
+
+[source,console]
+----
+# Watch theme state across all outputs
+synapse-background --follow-theme --format json
+
+# Watch theme state for a single named output during isolated testing
+synapse-background --follow-theme --output HEADLESS-1 --format json
+----
+
+NOTE: `--follow-theme` cannot be combined with `--wallpaper`, `--background`,
+or `--check`.
+
+When `synapse-theme` atomically replaces `$XDG_STATE_HOME/synapse/current/background`,
+`synapse-background` wakes from `inotify`, validates both the canonical image
+and `theme.conf`, stages newly decoded `wl_shm` buffers for every active
+selected output, and commits them together. If validation or any output decode
+fails, all staged buffers are discarded and the previous wallpaper remains on
+screen. Successful reloads emit `synapse.background.reload/v1`:
+
+[source,json]
+----
+{"schema":"synapse.background.reload/v1","wallpaper":"/canonical/path/next.webp","outputs":1}
+----
+
+// TODO: capture screenshot of a live --follow-theme wallpaper reload triggered by updating $XDG_STATE_HOME/synapse/current/background in a nested Wayland session.
+
+== Fractional Scaling & Multi-Monitor Behavior
+
+* **Exact physical buffer sizing:** On every `zwlr_layer_surface_v1.configure`
+  and `wp_fractional_scale_v1.preferred_scale` event, `synapse-background`
+  computes `ceil(logical * scale120 / 120)` (clamped to valid scale range
+  `60..960`, i.e., `0.5x`–`8.0x`) and maps the resulting physical `XRGB8888`
+  buffer onto the exact logical size via `wp_viewport_set_destination`.
+* **Centered `PreserveAspectCrop`:** Images scale to cover the output without
+  distortion and crop symmetrically around the center. Any alpha channel is
+  flattened over `#RRGGBB` (default `#10151f`).
+* **Output hotplug:** Outputs added after startup are automatically configured
+  (subject to the 16-output cap and `--output` filter). Removing an output
+  destroys only that output's layer surface and buffers while keeping the
+  process alive for remaining or future outputs.
+
+== Single-Wallpaper-Owner Policy (Quickshell Coexistence)
+
+`synapse-background` is designed to offload **only** the static full-screen
+background layer while Quickshell continues to own the bar, panels, and
+overlays.
+
+* **Never run two wallpaper owners on the same output.** Running
+  `synapse-background` while Quickshell also renders a background layer wastes
+  both `wl_shm` RAM and GPU VRAM and causes undefined layer stacking.
+* **Isolated qualification:** During testing, run `synapse-background` inside a
+  nested compositor (such as a headless or windowed wlroots/Hyprland session)
+  or target a dedicated output with `--output NAME` where Quickshell does not
+  render a wallpaper.
+* **Live cutover boundary:** Disabling Quickshell's live wallpaper in favor of
+  `synapse-background` is not yet authorized and requires a guarded deployment
+  with automatic rollback plus physical i915 A/B qualification.
+
+// TODO: capture screenshot of a nested multi-output Wayland session verifying single wallpaper ownership alongside a Quickshell bar/overlay without duplicate background layers.
+
+== Troubleshooting
+
+[cols="2,1,3,4",options="header"]
+|===
+|Symptom / Message |Exit Code |Cause |Resolution
+
+|`Invalid color`
+|`2`
+|`--background` is not `#RRGGBB` (exact 7 characters, hex digits).
+|Pass a quoted 6-digit hex color, e.g. `--background '#10151f'`.
+
+|`Wallpaper rejected` / `Image rejected`
+|`2`
+|Path does not resolve to a regular file, exceeds `64 MiB`, fails `gdk-pixbuf` header inspection, or exceeds `16,384 px/side` or `32 MP`.
+|Verify the symlink target with `realpath` and `stat`, verify image format support, and resize images above `32 MP` or `64 MiB`.
+
+|`Theme state rejected`
+|`2`
+|At startup under `--follow-theme`, `$XDG_STATE_HOME/synapse/current/background` is missing/invalid or `$XDG_CONFIG_HOME/synapse/theme.conf` lacks a unique valid `background=#RRGGBB` line (or exceeds `64 KiB`).
+|Ensure `XDG_STATE_HOME` and `XDG_CONFIG_HOME` point to valid Synapse state/config directories and confirm `theme.conf` has one valid `background=#RRGGBB` line.
+
+|`Background update rejected` (daemon stays alive)
+|running
+|A runtime `--follow-theme` event observed an invalid image, invalid `theme.conf`, or failed child decode/timeout (`10 s`).
+|Fix the target image or `theme.conf` and replace the `background` symlink atomically; the previous wallpaper stays displayed until a valid update arrives.
+
+|`Cannot connect to the Wayland compositor`
+|`1`
+|`WAYLAND_DISPLAY` or `XDG_RUNTIME_DIR` does not point to a running compositor socket.
+|Start a nested Wayland compositor and export `WAYLAND_DISPLAY` and `XDG_RUNTIME_DIR`.
+
+|`Required Wayland protocols are unavailable`
+|`1`
+|The compositor lacks `wl_compositor`, `wl_shm`, `zwlr_layer_shell_v1`, `wp_viewporter`, `wp_fractional_scale_manager_v1`, or has zero active outputs.
+|Use a compositor implementing all five required protocols; `synapse-background` intentionally fails closed rather than guessing pixel scale.
+
+|`Wayland output selection is unavailable` or `Wayland output not found`
+|`1`
+|`--output NAME` was passed, but `zxdg_output_manager_v1` is unavailable or no connected output matched `NAME` (valid characters: `[A-Za-z0-9._:-]`, max 63 chars).
+|Query active output names from the compositor or omit `--output` to own all active outputs.
+
+|`Wallpaper decode failed`
+|`1`
+|Forked `gdk-pixbuf` worker failed, returned unexpected pixel format/geometry, or exceeded the `10 s` decode timeout (`SIGKILL`).
+|Run `synapse-background --check FILE` to diagnose the image offline and check installed `gdk-pixbuf` loaders (e.g., WebP/PNG/JPEG).
+|===

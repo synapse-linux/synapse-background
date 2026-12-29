@@ -1,0 +1,114 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- SPDX-License-Identifier: MIT -->
+<svg xmlns="http://www.w3.org/2000/svg" width="980" height="548" viewBox="0 0 980 548" role="img" aria-label="C4 Containers and Building Blocks — synapse-background">
+  <style>
+    text { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif; }
+    .title { font-size: 18px; font-weight: 700; fill: #0f172a; }
+    .subtitle { font-size: 12px; fill: #475569; }
+    .group-title { font-size: 12px; font-weight: 700; fill: #1e3a8a; }
+    .box-title { font-size: 13px; font-weight: 700; fill: #ffffff; }
+    .box-sub { font-size: 10.5px; fill: #e2e8f0; }
+    .edge-label { font-size: 10px; fill: #334155; }
+  </style>
+
+  <defs>
+    <marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#475569"/>
+    </marker>
+    <filter id="shadow" x="-5%" y="-5%" width="110%" height="115%">
+      <feDropShadow dx="0" dy="1" stdDeviation="2" flood-opacity="0.08"/>
+    </filter>
+  </defs>
+
+  <rect width="980" height="548" rx="8" fill="#ffffff" stroke="#e2e8f0" stroke-width="1"/>
+  <text x="28" y="34" class="title">C4 Building Blocks — synapse-background (Level 1 / 2)</text>
+  <text x="28" y="54" class="subtitle">Single C17 executable with four logical modules plus generated Wayland client protocol glue (arc42 §5).</text>
+
+  <!-- System Boundary -->
+  <rect x="28" y="74" width="664" height="398" rx="10" fill="#f8fafc" stroke="#93c5fd" stroke-width="1.5" stroke-dasharray="6,4"/>
+  <text x="44" y="96" class="group-title">synapse-background executable (C17, PIE, -D_FORTIFY_SOURCE=3, RELRO/NOW)</text>
+
+  <!-- Block 1: CLI & Event Loop -->
+  <rect x="52" y="114" width="286" height="122" rx="8" fill="#1f6fb2" filter="url(#shadow)"/>
+  <text x="195" y="139" text-anchor="middle" class="box-title">CLI, Event Loop &amp; Theme Watcher</text>
+  <text x="195" y="155" text-anchor="middle" class="box-sub">[src/main.c — main, dispatch_loop, reload_theme_state]</text>
+  <text x="195" y="173" text-anchor="middle" class="box-sub">Deterministic en_US CLI &amp; JSON v1 output</text>
+  <text x="195" y="187" text-anchor="middle" class="box-sub">poll(2): Wayland fd + signalfd + inotify</text>
+  <text x="195" y="201" text-anchor="middle" class="box-sub">Atomic staged multi-output reload &amp; rollback</text>
+  <text x="195" y="215" text-anchor="middle" class="box-sub">Offline --check path (no compositor required)</text>
+
+  <!-- Block 2: Wayland Layer & Output Engine -->
+  <rect x="382" y="114" width="286" height="122" rx="8" fill="#1f6fb2" filter="url(#shadow)"/>
+  <text x="525" y="139" text-anchor="middle" class="box-title">Wayland Layer &amp; Output Engine</text>
+  <text x="525" y="155" text-anchor="middle" class="box-sub">[src/main.c + build/protocol/*-protocol.c]</text>
+  <text x="525" y="173" text-anchor="middle" class="box-sub">Tracks up to 16 wl_output slots &amp; hotplug</text>
+  <text x="525" y="187" text-anchor="middle" class="box-sub">Layer BACKGROUND, namespace synapse-background</text>
+  <text x="525" y="201" text-anchor="middle" class="box-sub">wp_viewport + wp_fractional_scale (60..960/120)</text>
+  <text x="525" y="215" text-anchor="middle" class="box-sub">zxdg_output_v1 name filter (--output NAME)</text>
+
+  <!-- Block 3: Image Planner & Renderer -->
+  <rect x="52" y="316" width="286" height="128" rx="8" fill="#0369a1" filter="url(#shadow)"/>
+  <text x="195" y="341" text-anchor="middle" class="box-title">Bounded Image Planner &amp; Renderer</text>
+  <text x="195" y="357" text-anchor="middle" class="box-sub">[src/image.h, src/image.c]</text>
+  <text x="195" y="375" text-anchor="middle" class="box-sub">sb_canonicalize_image (realpath, S_ISREG, &lt;= 64 MiB)</text>
+  <text x="195" y="389" text-anchor="middle" class="box-sub">sb_inspect_image (&lt;= 16,384 px, &lt;= 32 MP)</text>
+  <text x="195" y="403" text-anchor="middle" class="box-sub">sb_plan_crop (centered PreserveAspectCrop)</text>
+  <text x="195" y="417" text-anchor="middle" class="box-sub">sb_render_image (XRGB8888 + alpha flatten)</text>
+
+  <!-- Block 4: Forked Decode & SHM Buffer Builder -->
+  <rect x="382" y="316" width="286" height="128" rx="8" fill="#0369a1" filter="url(#shadow)"/>
+  <text x="525" y="341" text-anchor="middle" class="box-title">Forked Decode &amp; SHM Builder</text>
+  <text x="525" y="357" text-anchor="middle" class="box-sub">[src/main.c — buffer_create, decode_in_child]</text>
+  <text x="525" y="375" text-anchor="middle" class="box-sub">memfd_create + ftruncate + mmap(MAP_SHARED)</text>
+  <text x="525" y="389" text-anchor="middle" class="box-sub">fork() worker + pipe2 status + 10 s poll timeout</text>
+  <text x="525" y="403" text-anchor="middle" class="box-sub">mprotect(PROT_READ), wl_shm_pool, munmap</text>
+  <text x="525" y="417" text-anchor="middle" class="box-sub">Max 3 outstanding resize buffers / output</text>
+
+  <!-- External column on right -->
+  <rect x="724" y="96" width="228" height="82" rx="8" fill="#475569" filter="url(#shadow)"/>
+  <text x="838" y="121" text-anchor="middle" class="box-title">Wayland Compositor</text>
+  <text x="838" y="138" text-anchor="middle" class="box-sub">libwayland-client socket</text>
+  <text x="838" y="152" text-anchor="middle" class="box-sub">5 XML protocol bindings</text>
+  <text x="838" y="166" text-anchor="middle" class="box-sub">wl_shm XRGB8888 consumer</text>
+
+  <rect x="724" y="210" width="228" height="82" rx="8" fill="#64748b" filter="url(#shadow)"/>
+  <text x="838" y="235" text-anchor="middle" class="box-title">libsynapse-core</text>
+  <text x="838" y="252" text-anchor="middle" class="box-sub">synapse_xdg_state/config_home</text>
+  <text x="838" y="266" text-anchor="middle" class="box-sub">synapse_read_file (&lt;= 64 KiB)</text>
+  <text x="838" y="280" text-anchor="middle" class="box-sub">synapse_trim, synapse_json_string</text>
+
+  <rect x="724" y="324" width="228" height="82" rx="8" fill="#64748b" filter="url(#shadow)"/>
+  <text x="838" y="349" text-anchor="middle" class="box-title">gdk-pixbuf-2.0</text>
+  <text x="838" y="366" text-anchor="middle" class="box-sub">gdk_pixbuf_get_file_info</text>
+  <text x="838" y="380" text-anchor="middle" class="box-sub">gdk_pixbuf_new_from_file_at_scale</text>
+  <text x="838" y="394" text-anchor="middle" class="box-sub">Runs in child worker or --check</text>
+
+  <rect x="724" y="438" width="228" height="62" rx="8" fill="#475569" filter="url(#shadow)"/>
+  <text x="838" y="463" text-anchor="middle" class="box-title">Theme State &amp; Image Files</text>
+  <text x="838" y="480" text-anchor="middle" class="box-sub">current/background + theme.conf</text>
+
+  <!-- Internal edges -->
+  <line x1="338" y1="175" x2="380" y2="175" stroke="#475569" stroke-width="1.6" marker-end="url(#arrow)"/>
+  <rect x="339" y="153" width="40" height="15" rx="3" fill="#f8fafc"/>
+  <text x="359" y="164" text-anchor="middle" class="edge-label">drive</text>
+
+  <line x1="195" y1="236" x2="195" y2="314" stroke="#475569" stroke-width="1.6" marker-end="url(#arrow)"/>
+  <rect x="130" y="266" width="130" height="16" rx="3" fill="#f8fafc"/>
+  <text x="195" y="277" text-anchor="middle" class="edge-label">--check &amp; canonicalize</text>
+
+  <line x1="525" y1="236" x2="525" y2="314" stroke="#475569" stroke-width="1.6" marker-end="url(#arrow)"/>
+  <rect x="456" y="266" width="138" height="16" rx="3" fill="#f8fafc"/>
+  <text x="525" y="277" text-anchor="middle" class="edge-label">buffer_create(w, h)</text>
+
+  <line x1="382" y1="380" x2="340" y2="380" stroke="#475569" stroke-width="1.6" marker-end="url(#arrow)"/>
+  <rect x="339" y="358" width="42" height="15" rx="3" fill="#f8fafc"/>
+  <text x="360" y="369" text-anchor="middle" class="edge-label">child</text>
+
+  <!-- External edges -->
+  <line x1="668" y1="145" x2="722" y2="145" stroke="#475569" stroke-width="1.6" marker-end="url(#arrow)"/>
+  <line x1="668" y1="220" x2="722" y2="245" stroke="#475569" stroke-width="1.6" marker-end="url(#arrow)"/>
+  <line x1="668" y1="365" x2="722" y2="365" stroke="#475569" stroke-width="1.6" marker-end="url(#arrow)"/>
+  <line x1="338" y1="444" x2="722" y2="468" stroke="#475569" stroke-width="1.5" stroke-dasharray="4,3" marker-end="url(#arrow)"/>
+
+  <text x="28" y="528" class="subtitle">Generated protocol code (wayland-scanner private-code / client-header) is built into build/protocol/ and never committed.</text>
+</svg>
